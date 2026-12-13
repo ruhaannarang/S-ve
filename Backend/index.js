@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const express = require("express");
 const bodyParser = require("body-parser");
 const dotenv = require("dotenv");
@@ -18,15 +20,21 @@ dotenv.config();
 
 connectDB();
 
-const productionFrontendOrigin = "https://s-ve-frontend.onrender.com";
+const allowedProductionOrigins = new Set([
+  "https://s-ve-frontend.onrender.com",
+  "https://s-ve.onrender.com",
+]);
 const corsOptions = {
   origin: (origin, callback) => {
-    const isLocalFrontend = origin && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
-    const isAllowedOrigin =
+    const isLocalFrontend = Boolean(
+      origin && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin),
+    );
+    const isAllowedOrigin = Boolean(
       !origin ||
-      origin === productionFrontendOrigin ||
-      origin === process.env.FRONTEND_URL ||
-      isLocalFrontend;
+        allowedProductionOrigins.has(origin) ||
+        (process.env.FRONTEND_URL && origin === process.env.FRONTEND_URL) ||
+        isLocalFrontend,
+    );
 
     callback(null, isAllowedOrigin);
   },
@@ -45,8 +53,6 @@ app.get("/ping", (req, res) => {
 app.use("/api/auth", require("./routes/auth"));
 app.use("/api/users", require("./routes/users"));
 app.use("/api/notifications", require("./routes/notifications"));
-app.use("/posts", require("./routes/posts"));
-app.use("/api/users", require("./routes/users"));
 app.use("/posts", require("./routes/posts"));
 
 /* ---------------- HTTP SERVER ---------------- */
@@ -212,14 +218,21 @@ app.post("/new-chat", async (req, res) => {
 
   res.json(chat);
 });
-const path = require("path");
+const distDir = path.join(__dirname, "../frontend/dist");
+const distIndex = path.join(distDir, "index.html");
 
-app.use(express.static(path.join(__dirname, "../frontend/dist")));
+if (fs.existsSync(distIndex)) {
+  app.use(express.static(distDir));
+  app.get(/.*/, (req, res) => {
+    res.sendFile(distIndex);
+  });
+} else {
+  app.use((req, res) => {
+    res.status(404).json({ error: "Route not found" });
+  });
+}
 
-app.get(/.*/, (req, res) => {
-  res.sendFile(path.join(__dirname, "../frontend/dist/index.html"));
-});
-const port = 3000;
+const port = process.env.PORT || 3000;
 server.listen(port, () => {
   console.log(`Example app listening on port ${port}`);
 });

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Nav from "./Nav";
 import { useAuth } from "../context/AuthContext";
-import { API_BASE_URL } from "../config/api";
+import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
 import { formatTimeAgo, getNotificationDetails } from "../utils/notifications";
 import ReactionIcon from "./ReactionIcon";
 
@@ -30,9 +30,9 @@ const Notifications = () => {
       const response = await fetch(`${API_BASE_URL}/api/notifications`, {
         headers: { "auth-token": token },
       });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || "Could not load notifications.");
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "Could not load notifications"));
       }
       setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
       setUnreadCount(typeof data.unreadCount === "number" ? data.unreadCount : 0);

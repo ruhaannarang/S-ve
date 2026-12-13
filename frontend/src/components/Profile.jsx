@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import Nav from "./Nav";
 import PostCard from "./PostCard";
 import { useAuth } from "../context/AuthContext";
-import { API_BASE_URL } from "../config/api";
+import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
 
 const Profile = () => {
   const { username: routeUsername } = useParams();
@@ -41,9 +41,9 @@ const Profile = () => {
         `${API_BASE_URL}/api/users/profile/${encodeURIComponent(targetUsername)}`,
         { headers: token ? { "auth-token": token } : {} },
       );
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || "Could not load this profile.");
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "Could not load this profile"));
       }
       setProfile(data.user);
       setPosts(Array.isArray(data.posts) ? data.posts : []);
@@ -91,9 +91,9 @@ const Profile = () => {
         },
         body: JSON.stringify({ bio: bioDraft }),
       });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || "Could not save your bio.");
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "Could not save your bio"));
       }
       setProfile((prev) => (prev ? { ...prev, bio: data.user?.bio ?? bioDraft.trim() } : prev));
       if (data?.user) {
@@ -121,9 +121,9 @@ const Profile = () => {
           "auth-token": token,
         },
       });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || "Could not update bond.");
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "Could not update bond"));
       }
       await loadProfile();
     } catch (actionError) {

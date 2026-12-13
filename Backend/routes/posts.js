@@ -1,7 +1,7 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const Posts = require("../models/Posts");
-const User = require("../models/User");
+const User = require("../models/user");
 const Notification = require("../models/Notification");
 const fetchuser = require("../middleware/fetchuser");
 

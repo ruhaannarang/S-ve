@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { API_BASE_URL } from "../config/api";
+import { API_BASE_URL, parseJsonSafe } from "../config/api";
 import { formatTimeAgo, getNotificationDetails } from "../utils/notifications";
 import Brand from "./Brand";
 import ReactionIcon from "./ReactionIcon";
@@ -26,7 +26,8 @@ const Nav = () => {
         headers: { "auth-token": token },
       });
       if (!response.ok) return;
-      const data = await response.json();
+      const data = await parseJsonSafe(response);
+      if (data?.__nonJson) return;
       setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
       setUnreadCount(typeof data.unreadCount === "number" ? data.unreadCount : 0);
     } catch {

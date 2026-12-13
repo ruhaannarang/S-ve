@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import Nav from "./Nav";
 import { useAuth } from "../context/AuthContext";
-import { API_BASE_URL } from "../config/api";
+import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
 
 const Bonds = () => {
   const { user, setUser, loading: authLoading } = useAuth();
@@ -30,9 +30,9 @@ const Bonds = () => {
       const response = await fetch(`${API_BASE_URL}/api/users`, {
         headers: { "auth-token": token },
       });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || "Could not load community members.");
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "Could not load community members"));
       }
       setUsers(Array.isArray(data.users) ? data.users : []);
       setIncomingRequests(Array.isArray(data.incomingRequests) ? data.incomingRequests : []);
@@ -81,9 +81,9 @@ const Bonds = () => {
           "auth-token": token,
         },
       });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || "Action failed. Please try again.");
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "Action failed"));
       }
       await Promise.all([fetchBondsData(), syncAuthUser(token)]);
     } catch (actionError) {

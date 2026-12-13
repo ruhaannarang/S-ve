@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { API_BASE_URL } from "../config/api";
+import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
 import { REACTIONS, REACTION_MAP } from "../utils/reactions";
 import { formatTimeAgo } from "../utils/notifications";
 import ReactionIcon from "./ReactionIcon";
@@ -72,9 +72,12 @@ const PostCard = ({ post, onPostUpdated }) => {
         },
         body: JSON.stringify({ type }),
       });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || "Could not save your reaction.");
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "Could not save your reaction"));
+      }
+      if (!data?._id) {
+        throw new Error("Unexpected response from server.");
       }
       onPostUpdated?.(data);
     } catch (reactError) {
@@ -106,9 +109,12 @@ const PostCard = ({ post, onPostUpdated }) => {
         },
         body: JSON.stringify({ text }),
       });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || "Could not post your comment.");
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "Could not post your comment"));
+      }
+      if (!data?._id) {
+        throw new Error("Unexpected response from server.");
       }
       setCommentText("");
       setCommentsOpen(true);
