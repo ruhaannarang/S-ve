@@ -1,17 +1,26 @@
-# S+ve | Social Positive
-
-> *"Being yourself is your biggest social strength."*
-
-**S+ve (Social Positive)** is a full-stack social media web application built with React, Vite, Express, MongoDB, Socket.IO, and Google Gemini AI. It brings together user authentication, a photo-sharing social feed, real-time public group chat, and an integrated AI assistant (`S+ AI`).
+<div align="center">
+  <img src="frontend/public/sve.svg" alt="S+ve logo" width="68" height="68" />
+  <h1>S+ve | Social Positive</h1>
+  <p><em>"Being yourself is your biggest social strength."</em></p>
+  <p>
+    A full-stack social media web application built with React, Vite, Express, MongoDB, Socket.IO, and Google Gemini AI.
+  </p>
+  <br />
+  <img src="docs/sve-hero.png" alt="S+ve — Social Positive illustration" width="680" />
+</div>
 
 ---
 
 ## Features
 
-- **User Authentication**: Sign up and log in with username/email and password (`bcryptjs` password hashing and JWT-based session authentication via `auth-token` headers).
-- **Social Feed & Image Posts**: Browse community posts on the feed and publish new posts with captions and images uploaded directly to Cloudinary.
-- **Real-Time Public Chat**: Live multi-user chat room powered by Socket.IO with active online user tracking, join/leave system notifications, and instant message broadcasting.
-- **S+ AI Chatbot**: Streaming conversational AI assistant powered by Google's `gemini-2.5-flash-lite` model via the Vercel AI SDK, with persistent chat sessions and conversation history stored in MongoDB.
+- **User Authentication**: Sign up and log in with `bcryptjs` password hashing, JWT authentication (`auth-token` header), and mobile-friendly password visibility toggles.
+- **Bonds-First Feed & Image Sharing**: Opens on posts from users you're bonded with (plus your own) with a **Bonds / All community** switcher, quick-share bar, Cloudinary photo uploads, and post deletion for authors.
+- **6 Custom Reactions & Comments**: React to posts with 6 custom-designed SVG reactions (**Love**, **Haha**, **Amazed**, **Shocked**, **Care**, **Celebrate**), view reaction breakdowns, and post or delete comments.
+- **Mutual Bonds & Celebration**: Browse community members on `/bonds`, filter by **All users / My bonds / Requests**, send, cancel, accept, decline, or remove bond requests (mutual only after acceptance), with a flying-hearts celebration animation when a bond is accepted.
+- **User Profiles & Avatars**: Dedicated `/profile` and `/profile/:username` pages with custom Cloudinary profile pictures, editable bio (up to 300 characters), bonds count, bonded friends list, and user posts.
+- **Notifications**: Navbar notification bell dropdown with unread counts and a `/notifications` page tracking post reactions (with the exact reaction chosen), comments, bond requests, and accepted bonds.
+- **Real-Time Public Chat**: Live multi-user chat room powered by Socket.IO with online user tracking, join/leave system notifications, and instant messaging.
+- **S+ AI Assistant**: Streaming conversational AI (`gemini-2.5-flash-lite` via Vercel AI SDK) with prompt starters, session reset (`New chat`), stop/retry controls, and persistent MongoDB conversation history.
 
 ---
 
@@ -31,35 +40,63 @@
 
 ```text
 S+ve/
+├── docs/
+│   └── sve-hero.png                  # README hero illustration
 ├── Backend/
 │   ├── middleware/
-│   │   └── fetchuser.js          # JWT verification middleware (`auth-token` header)
+│   │   └── fetchuser.js              # JWT auth & optional user helper (`auth-token`)
 │   ├── models/
-│   │   ├── Chat.js               # AI chat session schema
-│   │   ├── Message.js            # AI chat message schema
-│   │   ├── Posts.js              # Feed post schema
-│   │   └── User.js               # User account schema
+│   │   ├── Chat.js                   # AI chat session schema
+│   │   ├── Message.js                # AI chat message schema
+│   │   ├── Notification.js           # User notification schema
+│   │   ├── Posts.js                  # Feed post schema (6-type likes & comments)
+│   │   └── user.js                   # User account schema (bio, profilePic, bonds)
 │   ├── routes/
-│   │   └── auth.js               # Authentication endpoints (`/api/auth/*`)
-│   ├── db.js                     # MongoDB connection setup
-│   ├── index.js                  # Express app, Socket.IO server, posts & AI chat routes
+│   │   ├── auth.js                   # `/api/auth` endpoints (`createuser`, `login`, `getuser`)
+│   │   ├── notifications.js          # `/api/notifications` endpoints
+│   │   ├── posts.js                  # `/posts` endpoints (react, comment, delete)
+│   │   └── users.js                  # `/api/users` endpoints (bonds, profile, bio, picture)
+│   ├── utils/
+│   │   └── enrichPosts.js            # Attaches current author/commenter profile pictures
+│   ├── db.js                         # MongoDB connection setup
+│   ├── index.js                      # Express app, Socket.IO server, feed & AI chat routes
 │   └── package.json
 └── frontend/
     ├── public/
+    │   └── sve.svg                   # S+ve brand mark
     ├── src/
     │   ├── assets/
+    │   │   └── front_page_photo.png  # Landing page illustration
     │   ├── components/
-    │   │   ├── AddPost.jsx       # Create post & upload image to Cloudinary
-    │   │   ├── AiChat.jsx        # Streaming AI chat UI (`S+ AI`)
-    │   │   ├── Feed.jsx          # Community posts feed
-    │   │   ├── Home.jsx          # Landing page
-    │   │   ├── Login.jsx         # Login form
-    │   │   ├── Message.jsx       # Real-time public chat room (Socket.IO)
-    │   │   ├── Nav.jsx           # Navigation bar & current user info
-    │   │   └── SignUp.jsx        # Registration form
+    │   │   ├── AddPost.jsx           # Create post & upload photo to Cloudinary
+    │   │   ├── AiChat.jsx            # Streaming AI chat UI (`S+ AI`)
+    │   │   ├── Avatar.jsx            # Profile photo / initial fallback component
+    │   │   ├── BondingCelebration.jsx # Flying-hearts celebration overlay on bond accept
+    │   │   ├── Bonds.jsx             # Community users & bond request management
+    │   │   ├── Brand.jsx             # `S+ve | Social Positive` navbar lockup
+    │   │   ├── Feed.jsx              # Bonds-first & all-community posts feed
+    │   │   ├── HeroBlob.jsx          # Reusable illustrated organic blob
+    │   │   ├── Home.jsx              # Landing page
+    │   │   ├── Login.jsx             # Login form
+    │   │   ├── Message.jsx           # Real-time public chat room (Socket.IO)
+    │   │   ├── Nav.jsx               # Top navigation & notification bell dropdown
+    │   │   ├── Notifications.jsx     # Full notifications view
+    │   │   ├── PasswordInput.jsx     # Password input with show/hide toggle
+    │   │   ├── PostCard.jsx          # Post card with 6 custom reactions, comments & delete
+    │   │   ├── Profile.jsx           # User profile, bio/photo editor & posts
+    │   │   ├── ReactionIcon.jsx      # Custom SVG reaction & notification icons
+    │   │   └── SignUp.jsx            # Registration form
+    │   ├── config/
+    │   │   └── api.js                # `API_BASE_URL` & safe JSON response helpers
     │   ├── context/
-    │   │   └── AuthContext.jsx   # Global auth state (`localStorage` token)
-    │   ├── App.jsx               # Client-side routing
+    │   │   └── AuthContext.jsx       # Global auth state (`localStorage` token)
+    │   ├── utils/
+    │   │   ├── celebration.js        # Bond celebration event trigger
+    │   │   ├── cloudinary.js         # Shared Cloudinary upload helper
+    │   │   ├── notifications.js      # Notification formatting & route mapping
+    │   │   └── reactions.js          # 6 reaction definitions (`heart`..`celebrate`)
+    │   ├── App.css
+    │   ├── App.jsx                   # Client-side routes & global celebration layer
     │   └── main.jsx
     ├── index.html
     ├── package.json
@@ -90,7 +127,7 @@ cd Backend
 npm install
 ```
 
-Create a `.env` file inside `Backend/` with the following environment variables:
+Create a `.env` file inside `Backend/` with:
 
 ```env
 db=your_mongodb_connection_string
@@ -98,12 +135,12 @@ JWT_SECRET=your_jwt_secret_key
 GOOGLE_GENERATIVE_AI_API_KEY=your_google_gemini_api_key
 ```
 
-Start the backend server (listens on port `3000`):
+Start the backend server (uses `process.env.PORT || 3000`):
 
 ```bash
-node index.js
+npm start
 # or for auto-reload during development:
-npx nodemon index.js
+npm run dev
 ```
 
 ### 3. Frontend Setup
@@ -116,6 +153,8 @@ npm install
 npm run dev
 ```
 
+By default, [api.js](frontend/src/config/api.js) points to `https://s-ve.onrender.com`. To test against your local backend instead, add `VITE_API_URL=http://localhost:3000` in `frontend/.env` and restart `npm run dev`.
+
 Available frontend scripts in `frontend/package.json`:
 
 | Command | Description |
@@ -125,10 +164,7 @@ Available frontend scripts in `frontend/package.json`:
 | `npm run preview` | Preview the production build locally |
 | `npm run lint` | Run ESLint across the frontend codebase |
 
-> **Local Development Notes:**
-> - **API & CORS URLs**: The frontend (`AuthContext.jsx`, `Login.jsx`, `SignUp.jsx`, `Feed.jsx`, `AddPost.jsx`, `AiChat.jsx`, `Message.jsx`) currently points to `https://s-ve.onrender.com`, and `Backend/index.js` restricts Express and Socket.IO CORS to `https://s-ve-frontend.onrender.com`. To test against a local backend, update those origins/endpoints to your local URLs (e.g., `http://localhost:3000` and `http://localhost:5173`).
-> - **Production Static Serving**: When built (`npm run build` in `frontend/`), `Backend/index.js` automatically serves `frontend/dist` and falls back to `frontend/dist/index.html` for client-side routes.
-> - **Case-Sensitive Filesystems**: `Backend/routes/auth.js` currently imports `../models/user`, while the model file on disk is `Backend/models/User.js`. On Linux/case-sensitive deployments, make sure the import casing matches the filename.
+> **Static Serving Note:** When built (`npm run build` in `frontend/`), `Backend/index.js` serves `frontend/dist` automatically if present, and returns JSON `404` on unknown routes in standalone API-only deployments.
 
 ---
 
@@ -141,6 +177,14 @@ Available frontend scripts in `frontend/package.json`:
 | `db` | Yes | MongoDB connection string used by Mongoose in `Backend/db.js` |
 | `JWT_SECRET` | Yes | Secret key used to sign and verify JWT tokens |
 | `GOOGLE_GENERATIVE_AI_API_KEY` | Yes | API key used by `@ai-sdk/google` for `S+ AI` (`gemini-2.5-flash-lite`) |
+| `PORT` | No | Server port (defaults to `3000`) |
+| `FRONTEND_URL` | No | Extra allowed CORS origin beyond Render and `localhost` |
+
+### `frontend/.env`
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `VITE_API_URL` | No | Overrides the default `https://s-ve.onrender.com` API/Socket URL |
 
 ---
 
@@ -151,17 +195,33 @@ Available frontend scripts in `frontend/package.json`:
 | Method | Endpoint | Auth | Description |
 | --- | --- | --- | --- |
 | `GET` | `/ping` | No | Health check (`"Server awake"`) |
-| `POST` | `/api/auth/createuser` | No | Register a new user (`username`, `email`, `password` min 5 chars); returns JWT `authtoken` |
-| `POST` | `/api/auth/login` | No | Authenticate with `username` & `password`; returns JWT `authtoken` |
-| `GET` | `/api/auth/getuser` | `auth-token` header | Get authenticated user details (excluding password) |
-| `GET` | `/getposts` | No | Retrieve all social feed posts |
+| `POST` | `/api/auth/createuser` | No | Register user (`username`, `email`, `password` min 5 chars); returns JWT `authtoken` |
+| `POST` | `/api/auth/login` | No | Log in with `username` & `password`; returns JWT `authtoken` |
+| `GET` | `/api/auth/getuser` | `auth-token` | Get authenticated user details (excluding password) |
+| `GET` | `/getposts` | Optional (`scope=bonds`) | Retrieve all posts, or `?scope=bonds` for bonded + own posts |
 | `POST` | `/addpost` | No | Create a new post (`username`, `caption`, `image` URL) |
+| `POST` | `/posts/:postId/react` | `auth-token` | Toggle or switch reaction (`heart`, `laugh`, `amazed`, `shocked`, `care`, `celebrate`) |
+| `POST` | `/posts/:postId/comment` | `auth-token` | Add a comment (`text` up to 500 chars) |
+| `DELETE` | `/posts/:postId/comment/:commentId` | `auth-token` | Delete a comment (comment author or post owner) |
+| `DELETE` | `/posts/:postId` | `auth-token` | Delete a post (post owner only) |
+| `GET` | `/api/users` | `auth-token` | List all users with `bondStatus`, `incomingRequests`, and `bonds` |
+| `POST` | `/api/users/bonds/request/:targetUserId` | `auth-token` | Send a bond request (stays pending until accepted) |
+| `POST` | `/api/users/bonds/accept/:requesterId` | `auth-token` | Accept a pending bond request |
+| `POST` | `/api/users/bonds/decline/:requesterId` | `auth-token` | Decline an incoming bond request |
+| `POST` | `/api/users/bonds/cancel/:targetUserId` | `auth-token` | Cancel an outgoing bond request |
+| `POST` | `/api/users/bonds/remove/:otherUserId` | `auth-token` | Remove an existing bond |
+| `GET` | `/api/users/profile/:username` | Optional | Fetch user profile (`bio`, `profilePic`, `bondsCount`, `bonds`) & posts |
+| `PUT` | `/api/users/profile/bio` | `auth-token` | Update authenticated user's `bio` (max 300 chars) |
+| `PUT` | `/api/users/profile/picture` | `auth-token` | Update or clear authenticated user's `profilePic` URL |
+| `GET` | `/api/notifications` | `auth-token` | Fetch latest 40 notifications & `unreadCount` |
+| `POST` | `/api/notifications/read-all` | `auth-token` | Mark all notifications as read |
+| `POST` | `/api/notifications/:id/read` | `auth-token` | Mark a single notification as read |
 | `POST` | `/new-chat` | No | Create a new AI chat session (`userId`) |
-| `POST` | `/chat` | No | Stream an AI response for `chatId` & `messages`, persisting conversation history in MongoDB |
+| `POST` | `/chat` | No | Stream an AI response for `chatId` & `messages`, persisting history in MongoDB |
 
 ### Socket.IO Events
 
-- `user-joined` — Registers a user as online, notifies other connected clients, and updates `online-users`.
+- `user-joined` — Registers a user as online, notifies connected clients, and updates `online-users`.
 - `send-message` / `receive-message` — Broadcasts public chat messages between connected users.
 - `online-users` — Emits the current list of online usernames.
 - `user-left` — Emits when a connected user disconnects.
@@ -170,10 +230,13 @@ Available frontend scripts in `frontend/package.json`:
 
 | Route | Component | Description |
 | --- | --- | --- |
-| `/` and `/home` | `Home` | Landing page with Sign Up / Login links (redirects authenticated users to `/feed`) |
+| `/` and `/home` | `Home` | Landing page (redirects authenticated users to `/feed`) |
 | `/signup` | `SignUp` | User registration page |
 | `/login` | `Login` | User login page |
-| `/feed` | `Feed` | Social posts feed and navigation shortcuts |
-| `/addpost` | `AddPost` | Upload an image (via Cloudinary) and publish a post |
+| `/feed` | `Feed` | Bonds-first & all-community posts feed |
+| `/addpost` | `AddPost` | Upload a photo (via Cloudinary) and publish a post |
+| `/bonds` | `Bonds` | Browse users and send/accept/manage bond requests |
+| `/profile` and `/profile/:username` | `Profile` | User profile with bio, photo upload, bonds count & posts |
+| `/notifications` | `Notifications` | Full notifications history & unread filter |
 | `/chat` | `AiChat` | Streaming `S+ AI` chatbot interface |
 | `/message` | `Message` | Real-time public chat room |
