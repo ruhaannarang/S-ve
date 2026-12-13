@@ -1,5 +1,4 @@
 const express = require("express");
-const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const User = require("../models/user");
 const Posts = require("../models/Posts");
@@ -8,17 +7,6 @@ const fetchuser = require("../middleware/fetchuser");
 const enrichPostsWithProfilePics = require("../utils/enrichPosts");
 
 const router = express.Router();
-
-const getOptionalUserId = (req) => {
-  const token = req.header("auth-token");
-  if (!token) return null;
-  try {
-    const data = jwt.verify(token, process.env.JWT_SECRET);
-    return data?.user?.id || null;
-  } catch {
-    return null;
-  }
-};
 
 const getBondStatus = (viewer, targetId) => {
   if (!viewer) return "none";
@@ -281,7 +269,7 @@ router.post("/bonds/remove/:otherUserId", fetchuser, async (req, res) => {
 router.get("/profile/:username", async (req, res) => {
   try {
     const { username } = req.params;
-    const viewerId = getOptionalUserId(req);
+    const viewerId = fetchuser.getOptionalUserId(req);
 
     const [profileUser, rawPosts, viewer] = await Promise.all([
       User.findOne({ username })

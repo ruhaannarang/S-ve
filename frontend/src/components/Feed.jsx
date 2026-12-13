@@ -4,26 +4,37 @@ import Nav from "./Nav";
 import PostCard from "./PostCard";
 import Avatar from "./Avatar";
 import { useAuth } from "../context/AuthContext";
-import { API_BASE_URL } from "../config/api";
+import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
 
 const Feed = () => {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [feedTab, setFeedTab] = useState("bonds");
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+
+  const userId = user?.user?._id;
   const username = user?.user?.username || "S";
   const userProfilePic = user?.user?.profilePic || "";
+  const activeScope = userId ? feedTab : "all";
 
   const fetchPosts = useCallback(async () => {
+    if (authLoading) return;
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`${API_BASE_URL}/getposts`);
-      if (!response.ok) throw new Error("We couldn't load the feed just now.");
-      const data = await response.json();
+      const token = localStorage.getItem("token");
+      const query = activeScope === "bonds" ? "?scope=bonds" : "";
+      const headers = activeScope === "bonds" && token ? { "auth-token": token } : {};
+
+      const response = await fetch(`${API_BASE_URL}/getposts${query}`, { headers });
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "We couldn't load the feed just now"));
+      }
       const ordered = Array.isArray(data)
-        ? [...data].reverse().sort((a, b) => {
+        ? [...data].sort((a, b) => {
             const timeA = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
             const timeB = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
             return timeB - timeA;
@@ -35,7 +46,7 @@ const Feed = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [authLoading, activeScope]);
 
   useEffect(() => {
     fetchPosts();
@@ -55,9 +66,38 @@ const Feed = () => {
     <div className="app-shell">
       <Nav />
       <div className="feed-shell">
-        <div className="feed-heading">
-          <h1>Your community</h1>
-          <p>A little inspiration from people like you.</p>
+        <div className="feed-heading-row">
+          <div className="feed-heading">
+            <h1>Your community</h1>
+            <p>
+              {activeScope === "bonds"
+                ? "Showing posts from people you’re bonded with."
+                : "A little inspiration from people like you."}
+            </p>
+          </div>
+
+          {userId && (
+            <div className="feed-tabs" role="tablist" aria-label="Filter feed posts">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={feedTab === "bonds"}
+                className={`bonds-tab${feedTab === "bonds" ? " active" : ""}`}
+                onClick={() => setFeedTab("bonds")}
+              >
+                Bonds
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={feedTab === "all"}
+                className={`bonds-tab${feedTab === "all" ? " active" : ""}`}
+                onClick={() => setFeedTab("all")}
+              >
+                All community
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="feed-layout">
@@ -86,13 +126,28 @@ const Feed = () => {
                 <button type="button" className="button-primary" onClick={fetchPosts}>Try again</button>
               </div>
             ) : posts.length === 0 ? (
-              <div className="feed-state">
-                <strong>It’s quiet in here… for now.</strong>
-                <p>Start things off with a moment worth sharing.</p>
-                <button type="button" className="button-primary" onClick={() => navigate("/addpost")}>
-                  Create the first post
-                </button>
-              </div>
+              activeScope === "bonds" ? (
+                <div className="feed-state">
+                  <strong>No posts from your bonds yet</strong>
+                  <p>Connect with people on Bonds, or browse all community posts.</p>
+                  <div className="feed-state-actions">
+                    <button type="button" className="button-primary" onClick={() => setFeedTab("all")}>
+                      Explore all posts
+                    </button>
+                    <button type="button" className="button-outline" onClick={() => navigate("/bonds")}>
+                      Find bonds
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="feed-state">
+                  <strong>It’s quiet in here… for now.</strong>
+                  <p>Start things off with a moment worth sharing.</p>
+                  <button type="button" className="button-primary" onClick={() => navigate("/addpost")}>
+                    Create the first post
+                  </button>
+                </div>
+              )
             ) : (
               <div className="feed-list">
                 {posts.map((post, index) => (

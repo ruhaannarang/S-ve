@@ -11,9 +11,11 @@ const { streamText, convertToModelMessages } = require("ai");
 const { google } = require("@ai-sdk/google");
 const connectDB = require("./db");
 const Posts = require("./models/Posts");
+const User = require("./models/user");
 const Message = require("./models/Message");
 const mongoose = require("mongoose");
 const Chat = require("./models/Chat");
+const fetchuser = require("./middleware/fetchuser");
 const enrichPostsWithProfilePics = require("./utils/enrichPosts");
 
 const app = express();
@@ -113,12 +115,35 @@ app.post("/addpost", async (req, res) => {
 
 app.get("/getposts", async (req, res) => {
   try {
-    const posts = await Posts.find({}).sort({ createdAt: -1 });
+    const scope = req.query.scope;
+    let filter = {};
+
+    if (scope === "bonds") {
+      const viewerId = fetchuser.getOptionalUserId(req);
+      if (!viewerId) {
+        return res.status(401).json({ error: "Please authenticate to view your bonds feed" });
+      }
+      const currentUser = await User.findById(viewerId)
+        .select("username bonds")
+        .populate("bonds", "username");
+
+      if (!currentUser) {
+        return res.status(404).json({ error: "User not found" });
+      }
+
+      const bondedUsernames = (currentUser.bonds || [])
+        .map((friend) => friend?.username)
+        .filter(Boolean);
+      const allowedUsernames = Array.from(new Set([currentUser.username, ...bondedUsernames]));
+      filter = { username: { $in: allowedUsernames } };
+    }
+
+    const posts = await Posts.find(filter).sort({ createdAt: -1 });
     const enrichedPosts = await enrichPostsWithProfilePics(posts);
-    res.json(enrichedPosts);
+    return res.json(enrichedPosts);
   } catch (error) {
     console.error(error);
-    res.status(500).send("Error fetching posts");
+    return res.status(500).send("Error fetching posts");
   }
 });
 app.post("/chat", async (req, res) => {
