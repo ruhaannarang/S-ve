@@ -30,7 +30,8 @@ const corsOptions = {
 
     callback(null, isAllowedOrigin);
   },
-  methods: ["GET", "POST"],
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "auth-token"],
   credentials: true,
 };
 
@@ -42,6 +43,11 @@ app.get("/ping", (req, res) => {
 });
 
 app.use("/api/auth", require("./routes/auth"));
+app.use("/api/users", require("./routes/users"));
+app.use("/api/notifications", require("./routes/notifications"));
+app.use("/posts", require("./routes/posts"));
+app.use("/api/users", require("./routes/users"));
+app.use("/posts", require("./routes/posts"));
 
 /* ---------------- HTTP SERVER ---------------- */
 
@@ -79,21 +85,28 @@ io.on("connection", (socket) => {
   });
 });
 
-app.post("/addpost", (req, res) => {
-  console.log(req.body);
-  const { username, caption, image } = req.body;
-  const newPost = new Posts({
-    username,
-    caption,
-    image,
-  });
-  newPost.save();
-  res.send("Post added successfully");
+app.post("/addpost", async (req, res) => {
+  try {
+    const { username, caption, image } = req.body;
+    if (!username || !caption || !image) {
+      return res.status(400).json({ error: "Username, caption, and image are required" });
+    }
+    const newPost = new Posts({
+      username,
+      caption,
+      image,
+    });
+    await newPost.save();
+    return res.status(201).json(newPost);
+  } catch (error) {
+    console.error("Add post error:", error);
+    return res.status(500).json({ error: "Error adding post" });
+  }
 });
 
 app.get("/getposts", async (req, res) => {
   try {
-    const posts = await Posts.find({});
+    const posts = await Posts.find({}).sort({ createdAt: -1 });
     res.json(posts);
   } catch (error) {
     console.error(error);

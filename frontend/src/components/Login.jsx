@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL } from "../config/api";
+import Brand from "./Brand";
 
 const Login = () => {
   const [error, setError] = useState("");
@@ -58,7 +59,7 @@ const Login = () => {
   return (
     <main className="auth-page">
       <section className="auth-art">
-        <Link to="/" className="brand"><span className="brand-mark">+</span><span>S+ve</span></Link>
+        <Brand />
         <div className="auth-art-content"><div className="eyebrow">Good to see you again</div><h1>Your people are right where you left them.</h1><p>Pick up the conversations, ideas, and little moments that make this feel like your corner.</p></div>
         <div className="auth-art-quote">“Being yourself is your biggest social strength.”</div>
       </section>

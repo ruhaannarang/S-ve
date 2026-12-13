@@ -1,20 +1,127 @@
-import React from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { API_BASE_URL } from "../config/api";
+import { formatTimeAgo, getNotificationDetails } from "../utils/notifications";
+import Brand from "./Brand";
+import ReactionIcon from "./ReactionIcon";
 
 const Nav = () => {
   const { user, loading, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
-  if (loading) return <div className="app-nav-wrap"><div className="naverror">Loading your community…</div></div>;
+  const bellWrapRef = useRef(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const userId = user?.user?._id;
+
+  const fetchNotifications = useCallback(async () => {
+    const token = localStorage.getItem("token");
+    if (!token || !userId) return;
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/notifications`, {
+        headers: { "auth-token": token },
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
+      setUnreadCount(typeof data.unreadCount === "number" ? data.unreadCount : 0);
+    } catch {
+      // Ignore transient network errors for background bell polling
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId) return undefined;
+    const timeoutId = setTimeout(fetchNotifications, 0);
+    const intervalId = setInterval(fetchNotifications, 30000);
+    window.addEventListener("focus", fetchNotifications);
+    return () => {
+      clearTimeout(timeoutId);
+      clearInterval(intervalId);
+      window.removeEventListener("focus", fetchNotifications);
+    };
+  }, [userId, location.pathname, fetchNotifications]);
+
+  useEffect(() => {
+    if (!notifOpen) return undefined;
+    const handleOutside = (event) => {
+      if (bellWrapRef.current && !bellWrapRef.current.contains(event.target)) {
+        setNotifOpen(false);
+      }
+    };
+    const handleEscape = (event) => {
+      if (event.key === "Escape") setNotifOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [notifOpen]);
+
+  const handleMarkAllRead = async () => {
+    const token = localStorage.getItem("token");
+    if (!token || unreadCount === 0) return;
+
+    setNotifications((prev) => prev.map((item) => ({ ...item, read: true })));
+    setUnreadCount(0);
+
+    try {
+      await fetch(`${API_BASE_URL}/api/notifications/read-all`, {
+        method: "POST",
+        headers: { "auth-token": token },
+      });
+    } catch {
+      fetchNotifications();
+    }
+  };
+
+  const handleOpenNotification = async (item) => {
+    const { destination } = getNotificationDetails(item);
+    setNotifOpen(false);
+
+    if (!item.read) {
+      setNotifications((prev) =>
+        prev.map((n) => (n._id === item._id ? { ...n, read: true } : n)),
+      );
+      setUnreadCount((count) => Math.max(0, count - 1));
+
+      const token = localStorage.getItem("token");
+      if (token) {
+        fetch(`${API_BASE_URL}/api/notifications/${item._id}/read`, {
+          method: "POST",
+          headers: { "auth-token": token },
+        }).catch(() => {});
+      }
+    }
+
+    navigate(destination);
+  };
+
+  if (loading) {
+    return (
+      <div className="app-nav-wrap">
+        <div className="app-nav">
+          <div className="naverror">Loading your community…</div>
+        </div>
+      </div>
+    );
+  }
 
   if (!user) {
     return (
       <div className="app-nav-wrap">
-        <nav className="app-nav">
-          <Link to="/" className="brand"><span className="brand-mark">+</span><span>S+ve</span></Link>
-          <div className="nav-actions"><Link className="nav-login" to="/login">Log in</Link><Link className="button-primary" to="/signup">Join S+ve</Link></div>
+        <nav className="app-nav" aria-label="Main navigation">
+          <Brand />
+          <div className="nav-actions">
+            <Link className="nav-login" to="/login">Log in</Link>
+            <Link className="button-primary" to="/signup">Join S+ve</Link>
+          </div>
         </nav>
       </div>
     );
@@ -23,10 +130,16 @@ const Nav = () => {
   const username = user?.user?.username || "friend";
   const email = user?.user?.email;
   const initial = username.charAt(0).toUpperCase();
+  const pendingBondCount = Array.isArray(user?.user?.bondRequests)
+    ? user.user.bondRequests.length
+    : 0;
+
   const links = [
     ["/feed", "Feed"],
+    ["/bonds", "Bonds"],
     ["/message", "Public chat"],
     ["/chat", "S+ AI"],
+    ["/profile", "Profile"],
   ];
 
   const handleLogout = () => {
@@ -34,19 +147,115 @@ const Nav = () => {
     navigate("/");
   };
 
+  const isActive = (path) =>
+    path === "/profile"
+      ? location.pathname === "/profile" || location.pathname.startsWith("/profile/")
+      : location.pathname === path;
+
   return (
     <div className="app-nav-wrap">
       <nav className="app-nav" aria-label="Main navigation">
-        <Link to="/feed" className="brand"><span className="brand-mark">+</span><span>S+ve</span></Link>
+        <Brand to="/feed" />
         <div className="app-links">
           {links.map(([path, label]) => (
-            <Link key={path} to={path} className={location.pathname === path ? "active" : ""}>{label}</Link>
+            <Link key={path} to={path} className={isActive(path) ? "active" : ""}>
+              {label}
+              {path === "/bonds" && pendingBondCount > 0 && (
+                <span className="nav-badge" aria-label={`${pendingBondCount} pending bond requests`}>
+                  {pendingBondCount}
+                </span>
+              )}
+            </Link>
           ))}
         </div>
         <div className="profile-menu">
-          <div className="profile-copy"><strong>{username}</strong><span>{email}</span></div>
-          <div className="profile-avatar" aria-label={`${username}'s profile`}>{initial}</div>
-          <button className="logout-button" onClick={handleLogout}>Log out</button>
+          <div className="nav-bell-wrap" ref={bellWrapRef}>
+            <button
+              type="button"
+              className={`nav-bell-btn${notifOpen || location.pathname === "/notifications" ? " active" : ""}`}
+              onClick={() => {
+                const next = !notifOpen;
+                setNotifOpen(next);
+                if (next) fetchNotifications();
+              }}
+              aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ""}`}
+              aria-expanded={notifOpen}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M18 8.5a6 6 0 1 0-12 0c0 6.5-2.5 8-2.5 8h17s-2.5-1.5-2.5-8Z" />
+                <path d="M10.3 20a2 2 0 0 0 3.4 0" />
+              </svg>
+              {unreadCount > 0 && (
+                <span className="nav-bell-badge">{unreadCount > 9 ? "9+" : unreadCount}</span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="notif-dropdown" role="region" aria-label="Recent notifications">
+                <div className="notif-dropdown-head">
+                  <strong>Notifications</strong>
+                  {unreadCount > 0 && (
+                    <button type="button" className="notif-read-all" onClick={handleMarkAllRead}>
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+
+                {notifications.length === 0 ? (
+                  <div className="notif-empty">No notifications yet.</div>
+                ) : (
+                  <div className="notif-dropdown-list">
+                    {notifications.slice(0, 7).map((item) => {
+                      const info = getNotificationDetails(item);
+                      return (
+                        <button
+                          key={item._id}
+                          type="button"
+                          className={`notif-item${item.read ? "" : " unread"}`}
+                          onClick={() => handleOpenNotification(item)}
+                        >
+                          <span className="notif-item-avatar">
+                            {info.actor.charAt(0).toUpperCase()}
+                            <span className="notif-item-badge" aria-hidden="true">
+                              <ReactionIcon type={info.iconType} size={13} />
+                            </span>
+                          </span>
+                          <span className="notif-item-body">
+                            <span className="notif-item-text">
+                              <strong>{info.actor}</strong> {info.actionText}
+                            </span>
+                            {info.detail && <span className="notif-item-detail">{info.detail}</span>}
+                            <span className="notif-item-time">{formatTimeAgo(item.updatedAt || item.createdAt)}</span>
+                          </span>
+                          {!item.read && <span className="notif-unread-dot" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <Link
+                  to="/notifications"
+                  className="notif-dropdown-footer"
+                  onClick={() => setNotifOpen(false)}
+                >
+                  View all notifications
+                </Link>
+              </div>
+            )}
+          </div>
+
+          <Link
+            to="/profile"
+            className="profile-avatar"
+            title={email ? `${username} (${email})` : username}
+            aria-label={`${username}'s profile`}
+          >
+            {initial}
+          </Link>
+          <button type="button" className="logout-button" onClick={handleLogout}>
+            Log out
+          </button>
         </div>
       </nav>
     </div>

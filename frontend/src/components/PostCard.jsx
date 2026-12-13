@@ -1,0 +1,270 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import { API_BASE_URL } from "../config/api";
+import { REACTIONS, REACTION_MAP } from "../utils/reactions";
+import { formatTimeAgo } from "../utils/notifications";
+import ReactionIcon from "./ReactionIcon";
+
+const PostCard = ({ post, onPostUpdated }) => {
+  const { user } = useAuth();
+  const currentUserId = user?.user?._id;
+  const pickerRef = useRef(null);
+
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentText, setCommentText] = useState("");
+  const [reacting, setReacting] = useState(false);
+  const [commenting, setCommenting] = useState(false);
+  const [actionError, setActionError] = useState("");
+
+  useEffect(() => {
+    if (!pickerOpen) return undefined;
+    const handleOutside = (event) => {
+      if (pickerRef.current && !pickerRef.current.contains(event.target)) {
+        setPickerOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [pickerOpen]);
+
+  const username = post.username || "Community member";
+  const subtitle = post.createdAt ? formatTimeAgo(post.createdAt) : "Sharing a little good";
+  const likes = Array.isArray(post.likes) ? post.likes : [];
+  const comments = Array.isArray(post.comments) ? post.comments : [];
+
+  const myReaction = currentUserId
+    ? likes.find((like) => like && typeof like === "object" && like.userId === currentUserId)
+    : null;
+  const activeReactionMeta = myReaction ? REACTION_MAP[myReaction.type] : null;
+
+  const countsByType = likes.reduce((acc, like) => {
+    const type = typeof like === "string" ? "heart" : like?.type;
+    if (REACTION_MAP[type]) {
+      acc[type] = (acc[type] || 0) + 1;
+    }
+    return acc;
+  }, {});
+
+  const activeReactions = REACTIONS.filter((item) => countsByType[item.type] > 0);
+  const totalReactions = Object.values(countsByType).reduce((sum, count) => sum + count, 0);
+
+  const handleReact = async (type) => {
+    const token = localStorage.getItem("token");
+    if (!token || !currentUserId) {
+      setActionError("Log in to react to posts.");
+      setPickerOpen(false);
+      return;
+    }
+    if (reacting) return;
+
+    setReacting(true);
+    setActionError("");
+    setPickerOpen(false);
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/posts/${post._id}/react`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "auth-token": token,
+        },
+        body: JSON.stringify({ type }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || "Could not save your reaction.");
+      }
+      onPostUpdated?.(data);
+    } catch (reactError) {
+      setActionError(reactError.message || "Could not save your reaction.");
+    } finally {
+      setReacting(false);
+    }
+  };
+
+  const handleCommentSubmit = async (event) => {
+    event.preventDefault();
+    const text = commentText.trim();
+    const token = localStorage.getItem("token");
+    if (!token || !currentUserId) {
+      setActionError("Log in to leave a comment.");
+      return;
+    }
+    if (!text || commenting) return;
+
+    setCommenting(true);
+    setActionError("");
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/posts/${post._id}/comment`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "auth-token": token,
+        },
+        body: JSON.stringify({ text }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || "Could not post your comment.");
+      }
+      setCommentText("");
+      setCommentsOpen(true);
+      onPostUpdated?.(data);
+    } catch (commentError) {
+      setActionError(commentError.message || "Could not post your comment.");
+    } finally {
+      setCommenting(false);
+    }
+  };
+
+  return (
+    <article className="post-card">
+      <div className="post-header">
+        <Link to={`/profile/${encodeURIComponent(username)}`} className="post-avatar" aria-label={`View ${username}'s profile`}>
+          {username.charAt(0).toUpperCase()}
+        </Link>
+        <div className="post-author">
+          <Link to={`/profile/${encodeURIComponent(username)}`} className="post-author-link">
+            <strong>{username}</strong>
+          </Link>
+          <span>{subtitle}</span>
+        </div>
+      </div>
+
+      {post.image && (
+        <div className="post-image">
+          <img
+            src={post.image}
+            alt={post.caption ? `Photo shared by ${username}: ${post.caption}` : `Photo shared by ${username}`}
+            loading="lazy"
+          />
+        </div>
+      )}
+
+      {post.caption && (
+        <div className="post-body">
+          <p>{post.caption}</p>
+        </div>
+      )}
+
+      <div className="post-actions-bar">
+        <div className="post-reactions-wrap" ref={pickerRef}>
+          {pickerOpen && (
+            <div className="reaction-picker" role="toolbar" aria-label="Choose a reaction">
+              {REACTIONS.map((item) => (
+                <button
+                  key={item.type}
+                  type="button"
+                  className={`reaction-option${myReaction?.type === item.type ? " selected" : ""}`}
+                  onClick={() => handleReact(item.type)}
+                  data-label={item.label}
+                  title={item.label}
+                  aria-label={item.label}
+                >
+                  <ReactionIcon type={item.type} size={23} />
+                </button>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            className={`post-action-btn${activeReactionMeta ? " reacted" : ""}`}
+            onClick={() => setPickerOpen((open) => !open)}
+            disabled={reacting}
+            aria-expanded={pickerOpen}
+          >
+            <ReactionIcon type={activeReactionMeta ? activeReactionMeta.type : "react-outline"} size={17} />
+            <span>{activeReactionMeta ? activeReactionMeta.label : "React"}</span>
+            {totalReactions > 0 && <span className="post-action-count">{totalReactions}</span>}
+          </button>
+
+          {activeReactions.length > 0 && (
+            <div className="reaction-summary" aria-label="Reactions summary">
+              {activeReactions.map((item) => (
+                <button
+                  key={item.type}
+                  type="button"
+                  className={`reaction-chip${myReaction?.type === item.type ? " mine" : ""}`}
+                  onClick={() => handleReact(item.type)}
+                  disabled={reacting}
+                  title={`${item.label} (${countsByType[item.type]})`}
+                >
+                  <ReactionIcon type={item.type} size={15} />
+                  <span>{countsByType[item.type]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className={`post-action-btn${commentsOpen ? " reacted" : ""}`}
+          onClick={() => setCommentsOpen((open) => !open)}
+          aria-expanded={commentsOpen}
+        >
+          <ReactionIcon type="comment" size={16} />
+          <span>{comments.length === 1 ? "1 comment" : `${comments.length} comments`}</span>
+        </button>
+      </div>
+
+      {actionError && <div className="post-action-error" role="alert">{actionError}</div>}
+
+      {commentsOpen && (
+        <div className="post-comments">
+          {comments.length === 0 ? (
+            <p className="comments-empty">No comments yet — leave the first kind note.</p>
+          ) : (
+            <div className="comments-list">
+              {comments.map((comment, index) => {
+                const author = comment.username || "Member";
+                return (
+                  <div className="comment-item" key={comment._id || `${author}-${index}`}>
+                    <Link to={`/profile/${encodeURIComponent(author)}`} className="comment-avatar">
+                      {author.charAt(0).toUpperCase()}
+                    </Link>
+                    <div className="comment-bubble">
+                      <div className="comment-meta">
+                        <Link to={`/profile/${encodeURIComponent(author)}`}>
+                          <strong>{author}</strong>
+                        </Link>
+                        <span>{formatTimeAgo(comment.createdAt)}</span>
+                      </div>
+                      <p>{comment.text}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {currentUserId ? (
+            <form className="comment-form" onSubmit={handleCommentSubmit}>
+              <input
+                type="text"
+                placeholder="Write a kind comment…"
+                maxLength={500}
+                value={commentText}
+                onChange={(event) => setCommentText(event.target.value)}
+                aria-label="Write a comment"
+              />
+              <button type="submit" disabled={!commentText.trim() || commenting}>
+                {commenting ? "…" : "Post"}
+              </button>
+            </form>
+          ) : (
+            <p className="comments-auth-hint">
+              <Link to="/login">Log in</Link> to add a comment.
+            </p>
+          )}
+        </div>
+      )}
+    </article>
+  );
+};
+
+export default PostCard;
