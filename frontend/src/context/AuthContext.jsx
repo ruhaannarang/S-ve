@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { API_BASE_URL } from "../config/api";
 
 const AuthContext = createContext();
 
@@ -17,7 +18,7 @@ export const AuthProvider = ({ children }) => {
       }
 
       try {
-        const res = await fetch("https://s-ve.onrender.com/api/auth/getuser", {
+        const res = await fetch(`${API_BASE_URL}/api/auth/getuser`, {
           method: "GET",
           headers: {
             "Content-Type": "application/json",

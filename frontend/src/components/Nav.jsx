@@ -1,31 +1,54 @@
 import React from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { useNavigate } from "react-router-dom";
-const Nav = () => {
-  let Navigate = useNavigate();
-  const { user, loading } = useAuth();
-  if (!user) {
-    return <div className="naverror">please refresh the page for best experience.</div>;
-  }
-  console.log(loading);
-  const username = user?.user?.username;
-  const email = user?.user?.email;
-  return (
-    <div>
-      <div className="siteNamefeedpage">
-        S+ve | Social positive
-        <div className="navoptions">
-          <p onClick={() => Navigate("/feed")}>Feed</p>
-          <p onClick={() => Navigate("/message")}>Chat in Public</p>
-          <p onClick={() => Navigate("/chat")}>Chat with S+ AI</p>
-        </div>
-        </div>
 
-      <div className="nav">
-        <p>👤{username}</p>
-        <p>✉️ {email}</p>
+const Nav = () => {
+  const { user, loading, logout } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  if (loading) return <div className="app-nav-wrap"><div className="naverror">Loading your community…</div></div>;
+
+  if (!user) {
+    return (
+      <div className="app-nav-wrap">
+        <nav className="app-nav">
+          <Link to="/" className="brand"><span className="brand-mark">+</span><span>S+ve</span></Link>
+          <div className="nav-actions"><Link className="nav-login" to="/login">Log in</Link><Link className="button-primary" to="/signup">Join S+ve</Link></div>
+        </nav>
       </div>
-      <div className="line"></div>
+    );
+  }
+
+  const username = user?.user?.username || "friend";
+  const email = user?.user?.email;
+  const initial = username.charAt(0).toUpperCase();
+  const links = [
+    ["/feed", "Feed"],
+    ["/message", "Public chat"],
+    ["/chat", "S+ AI"],
+  ];
+
+  const handleLogout = () => {
+    logout();
+    navigate("/");
+  };
+
+  return (
+    <div className="app-nav-wrap">
+      <nav className="app-nav" aria-label="Main navigation">
+        <Link to="/feed" className="brand"><span className="brand-mark">+</span><span>S+ve</span></Link>
+        <div className="app-links">
+          {links.map(([path, label]) => (
+            <Link key={path} to={path} className={location.pathname === path ? "active" : ""}>{label}</Link>
+          ))}
+        </div>
+        <div className="profile-menu">
+          <div className="profile-copy"><strong>{username}</strong><span>{email}</span></div>
+          <div className="profile-avatar" aria-label={`${username}'s profile`}>{initial}</div>
+          <button className="logout-button" onClick={handleLogout}>Log out</button>
+        </div>
+      </nav>
     </div>
   );
 };

@@ -2,71 +2,41 @@ import React, { useEffect, useRef, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { io } from "socket.io-client";
 import Nav from "./Nav";
-const socket = io("https://s-ve.onrender.com");
+import { API_BASE_URL } from "../config/api";
+
+const socket = io(API_BASE_URL);
 
 const Message = () => {
   const messagesEndRef = useRef(null);
   const { user } = useAuth();
-  const listRef = useRef(null);
   const [onlineUsers, setOnlineUsers] = useState([]);
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState("");
-  // if (!user) {
-  //   return <div>Loading...</div>;
-  // }
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
   const username = user?.user?.username;
 
   useEffect(() => {
-    scrollToBottom();
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  console.log(user);
-
   useEffect(() => {
-    if (!username) {return;
-    }
+    if (!username) return undefined;
     socket.emit("user-joined", username);
 
-    const handleMessage = (message,user) => {
-      if (username===user) {
-      return;
-    }
-      setMessages((prev) => [...prev, message]);
+    const handleMessage = (message, sender) => {
+      if (username === sender) return;
+      setMessages((previous) => [...previous, message]);
     };
-
-    const handleJoin = (user) => {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          sender: "system",
-          content: `${user} joined the chat`,
-          createdAt: new Date(),
-        },
-      ]);
-    };
-
-    const handleLeave = (user) => {
-    
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          sender: "system",
-          content: `${user} left the chat`,
-          createdAt: new Date(),
-        },
-      ]);
-    };
+    const handleJoin = (joinedUser) => setMessages((previous) => [...previous, {
+      id: crypto.randomUUID(), sender: "system", content: `${joinedUser} joined the chat`, createdAt: new Date(),
+    }]);
+    const handleLeave = (leftUser) => setMessages((previous) => [...previous, {
+      id: crypto.randomUUID(), sender: "system", content: `${leftUser} left the chat`, createdAt: new Date(),
+    }]);
 
     socket.on("receive-message", handleMessage);
     socket.on("user-joined", handleJoin);
     socket.on("user-left", handleLeave);
     socket.on("online-users", setOnlineUsers);
-
     return () => {
       socket.off("receive-message", handleMessage);
       socket.off("user-joined", handleJoin);
@@ -75,187 +45,47 @@ const Message = () => {
     };
   }, [username]);
 
-  const sendMessage = (e) => {
-    e.preventDefault();
-
-    if (!text.trim()) return;
-
-    const message = {
-      id: Date.now() + Math.random(),
-      sender: username,
-      content: text,
-      createdAt: new Date(),
-    };
-
-    // show instantly in UI
-    setMessages((prev) => [...prev, message]);
-
-    // send to server
+  const sendMessage = (event) => {
+    event.preventDefault();
+    const content = text.trim();
+    if (!content || !username) return;
+    const message = { id: Date.now() + Math.random(), sender: username, content, createdAt: new Date() };
+    setMessages((previous) => [...previous, message]);
     socket.emit("send-message", message);
-
     setText("");
   };
 
   return (
-    <div style={styles.app}>
+    <div className="app-shell">
       <Nav />
-      <h1 style={styles.header}>Chat in Public</h1>
-
-      <div style={styles.onlineBox}>
-        <strong>Online Users:</strong>
-        {onlineUsers.map((u, i) => (
-          <span key={i} style={styles.userTag}>
-            {u}
-          </span>
-        ))}
-      </div>
-      <div style={styles.chatWrap}>
-        <div style={styles.msgList} ref={listRef}>
-          {messages.length === 0 && (
-            <div style={styles.empty}>No messages yet — say hi 👋</div>
-          )}
-
-          {messages.map((m) => {
-            if (m.sender === "system") {
+      <main className="public-chat-page">
+        <div className="feed-eyebrow">Say hello to someone new</div>
+        <h1>Public chat</h1>
+        <div className="online-box"><strong>Here right now</strong>{onlineUsers.length ? onlineUsers.map((onlineUser, index) => <span className="online-user" key={`${onlineUser}-${index}`}>{onlineUser}</span>) : <span>A calm moment in the chat</span>}</div>
+        <section className="public-chat-wrap" aria-label="Public community chat">
+          <div className="public-msg-list" aria-live="polite">
+            {messages.length === 0 && <div className="public-empty">No messages yet.<br />Be the first to say hi 👋</div>}
+            {messages.map((message, index) => {
+              if (message.sender === "system") return <div key={message.id || index} className="public-system-msg">{message.content}</div>;
+              const isSelf = message.sender === username;
               return (
-                <div key={m.id} style={styles.systemMsg}>
-                  {m.content}
+                <div key={message.id || index} className={`public-msg-row${isSelf ? " self" : ""}`}>
+                  <div className="public-msg-author">{isSelf ? "You" : message.sender}</div>
+                  <div className="public-msg-bubble">{message.content}</div>
+                  <div className="public-msg-time">{new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</div>
                 </div>
               );
-            }
-
-            return (
-              <div
-                key={m.id}
-                style={
-                  m.sender === username ? styles.msgRowSelf : styles.msgRow
-                }
-              >
-                <div style={styles.msgAuthor}>{m.sender}</div>
-                <div style={styles.msgBubble}>{m.content}</div>
-                <div style={styles.msgTime}>
-                  {new Date(m.createdAt).toLocaleTimeString()}
-                </div>
-              </div>
-            );
-          })}
-          <div ref={messagesEndRef}></div>
-        </div>
-
-        <form style={styles.inputRow} onSubmit={sendMessage}>
-          <input
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Write a message..."
-            style={styles.input}
-          />
-
-          <button type="submit" style={styles.sendBtn}>
-            Send
-          </button>
-        </form>
-      </div>
+            })}
+            <div ref={messagesEndRef} />
+          </div>
+          <form className="public-chat-input" onSubmit={sendMessage}>
+            <input aria-label="Write a public message" value={text} onChange={(event) => setText(event.target.value)} placeholder="Write a message…" />
+            <button type="submit" disabled={!text.trim()}>Send</button>
+          </form>
+        </section>
+      </main>
     </div>
   );
 };
-const styles = {
-  app: {
-    // margin: "28px auto",
-    background: "rgb(21, 25, 25)",
-    color: "#d7faff",
-    height: "100%",
-    fontFamily: "cursive",
-  },
-  header: {
-    fontSize: "xx-large",
-    padding: "15px 0 5px 0",
-    fontWeight: 600,
-    marginBottom: 12,
-    textAlign: "center",
-    color: "#d7faff",
-  },
-  chatWrap: {
-    border: "1px solid #333",
-    borderRadius: 8,
-    overflow: "hidden",
-    background: "rgb(21, 25, 25)",
-  },
-  onlineBox: {
-    padding: "10px",
-    borderBottom: "1px solid #333",
-    background: "rgb(21, 25, 25)",
-    color: "#d7faff",
-  },
 
-  userTag: {
-    marginLeft: "8px",
-    padding: "4px 8px",
-    borderRadius: "6px",
-    background: "#333",
-    color: "#d7faff",
-    fontSize: "12px",
-  },
-  systemMsg: {
-    textAlign: "center",
-    color: "#d7faff",
-    fontSize: "19px",
-    margin: "10px 0",
-    border: "2px solid #555",
-    borderRadius: 6,
-  },
-  msgList: {
-    overflowY: "auto",
-    padding: 16,
-    background: "rgb(21, 25, 25)",
-    display: "flex",
-    flexDirection: "column",
-    height: "50vh",
-  },
-  empty: { color: "#888", textAlign: "center", marginTop: 60 },
-  msgRow: {
-    marginBottom: 12,
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "flex-start",
-  },
-  msgRowSelf: {
-    marginBottom: 12,
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "flex-end",
-  },
-  msgAuthor: { fontSize: 12, color: "#888", marginBottom: 4 },
-  msgBubble: {
-    maxWidth: "78%",
-    padding: "10px 12px",
-    borderRadius: 12,
-    background: "#333",
-    color: "#d7faff",
-    boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
-  },
-  msgTime: { fontSize: 11, color: "#888", marginTop: 4 },
-  inputRow: {
-    display: "flex",
-    gap: 8,
-    padding: 12,
-    borderTop: "1px solid #333",
-    background: "rgb(21, 25, 25)",
-  },
-  input: {
-    flexGrow: 1,
-    padding: "8px 10px",
-    borderRadius: 6,
-    border: "1px solid #555",
-    background: "#333",
-    color: "#d7faff",
-  },
-  sendBtn: {
-    padding: "8px 14px",
-    borderRadius: 6,
-    border: "none",
-    background: "#d7faff",
-    color: "rgb(21, 25, 25)",
-    cursor: "pointer",
-  },
-};
 export default Message;

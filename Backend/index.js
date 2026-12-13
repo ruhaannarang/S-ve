@@ -18,13 +18,23 @@ dotenv.config();
 
 connectDB();
 
-app.use(
-  cors({
-    origin: "https://s-ve-frontend.onrender.com",
-    methods: ["GET", "POST"],
-    credentials: true,
-  }),
-);
+const productionFrontendOrigin = "https://s-ve-frontend.onrender.com";
+const corsOptions = {
+  origin: (origin, callback) => {
+    const isLocalFrontend = origin && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+    const isAllowedOrigin =
+      !origin ||
+      origin === productionFrontendOrigin ||
+      origin === process.env.FRONTEND_URL ||
+      isLocalFrontend;
+
+    callback(null, isAllowedOrigin);
+  },
+  methods: ["GET", "POST"],
+  credentials: true,
+};
+
+app.use(cors(corsOptions));
 
 app.use(express.json());
 app.get("/ping", (req, res) => {
@@ -40,10 +50,7 @@ const onlineUsers = new Set();
 /* ---------------- SOCKET SERVER ---------------- */
 
 const io = new Server(server, {
-  cors: {
-    origin: "https://s-ve-frontend.onrender.com",
-    methods: ["GET", "POST"],
-  },
+  cors: corsOptions,
 });
 
 io.on("connection", (socket) => {
