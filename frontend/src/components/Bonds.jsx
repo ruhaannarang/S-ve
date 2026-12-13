@@ -4,6 +4,7 @@ import Nav from "./Nav";
 import Avatar from "./Avatar";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
+import { triggerBondCelebration } from "../utils/celebration";
 
 const Bonds = () => {
   const { user, setUser, loading: authLoading } = useAuth();
@@ -67,7 +68,7 @@ const Bonds = () => {
     }
   };
 
-  const handleBondAction = async (targetUserId, action) => {
+  const handleBondAction = async (targetUserId, action, targetUsername = "") => {
     const token = localStorage.getItem("token");
     if (!token || busyId) return;
 
@@ -85,6 +86,12 @@ const Bonds = () => {
       const data = await parseJsonSafe(response);
       if (!response.ok || data?.__nonJson) {
         throw new Error(getFriendlyApiError(response, data, "Action failed"));
+      }
+      if (action === "accept") {
+        triggerBondCelebration(
+          targetUsername ? `Bonded with ${targetUsername}!` : "Bond accepted!",
+          "You’re now connected on S+ve.",
+        );
       }
       await Promise.all([fetchBondsData(), syncAuthUser(token)]);
     } catch (actionError) {
@@ -160,7 +167,7 @@ const Bonds = () => {
                           <button
                             type="button"
                             className="bond-btn primary"
-                            onClick={() => handleBondAction(requester._id, "accept")}
+                            onClick={() => handleBondAction(requester._id, "accept", requester.username)}
                             disabled={isBusy}
                           >
                             Accept
@@ -296,7 +303,7 @@ const Bonds = () => {
                             <button
                               type="button"
                               className="bond-btn primary"
-                              onClick={() => handleBondAction(member._id, "accept")}
+                              onClick={() => handleBondAction(member._id, "accept", member.username)}
                               disabled={isBusy}
                             >
                               Accept

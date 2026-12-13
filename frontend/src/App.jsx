@@ -10,6 +10,7 @@ import AiChat from "./components/AiChat";
 import Bonds from "./components/Bonds";
 import Profile from "./components/Profile";
 import Notifications from "./components/Notifications";
+import BondingCelebration from "./components/BondingCelebration";
 
 function App() {
   const router = createBrowserRouter([
@@ -27,7 +28,12 @@ function App() {
     { path: "/notifications", element: <Notifications /> },
   ]);
 
-  return <RouterProvider router={router} />;
+  return (
+    <>
+      <RouterProvider router={router} />
+      <BondingCelebration />
+    </>
+  );
 }
 
 export default App;

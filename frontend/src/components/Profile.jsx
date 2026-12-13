@@ -6,6 +6,7 @@ import Avatar from "./Avatar";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
 import { uploadImageToCloudinary } from "../utils/cloudinary";
+import { triggerBondCelebration } from "../utils/celebration";
 
 const Profile = () => {
   const { username: routeUsername } = useParams();
@@ -193,6 +194,9 @@ const Profile = () => {
       const data = await parseJsonSafe(response);
       if (!response.ok || data?.__nonJson) {
         throw new Error(getFriendlyApiError(response, data, "Could not update bond"));
+      }
+      if (action === "accept") {
+        triggerBondCelebration(`Bonded with ${profile.username}!`, "You’re now connected on S+ve.");
       }
       await loadProfile();
     } catch (actionError) {

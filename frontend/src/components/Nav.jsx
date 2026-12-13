@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL, parseJsonSafe } from "../config/api";
 import { formatTimeAgo, getNotificationDetails } from "../utils/notifications";
+import { triggerBondCelebration } from "../utils/celebration";
 import Brand from "./Brand";
 import ReactionIcon from "./ReactionIcon";
 import Avatar from "./Avatar";
@@ -29,8 +30,33 @@ const Nav = () => {
       if (!response.ok) return;
       const data = await parseJsonSafe(response);
       if (data?.__nonJson) return;
-      setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
+      const list = Array.isArray(data.notifications) ? data.notifications : [];
+      setNotifications(list);
       setUnreadCount(typeof data.unreadCount === "number" ? data.unreadCount : 0);
+
+      const unreadAccepts = list.filter((n) => n.type === "bond_accepted" && !n.read);
+      if (unreadAccepts.length > 0) {
+        let seen = [];
+        try {
+          seen = JSON.parse(sessionStorage.getItem("sve_celebrated_bonds") || "[]");
+        } catch {
+          seen = [];
+        }
+        const seenSet = new Set(seen);
+        const freshAccept = unreadAccepts.find((n) => !seenSet.has(n._id));
+        if (freshAccept) {
+          unreadAccepts.forEach((n) => seenSet.add(n._id));
+          try {
+            sessionStorage.setItem("sve_celebrated_bonds", JSON.stringify(Array.from(seenSet)));
+          } catch {
+            // Ignore storage quota errors
+          }
+          triggerBondCelebration(
+            `${freshAccept.actorUsername || "Someone"} accepted your bond!`,
+            "You’re now connected on S+ve.",
+          );
+        }
+      }
     } catch {
       // Ignore transient network errors for background bell polling
     }
