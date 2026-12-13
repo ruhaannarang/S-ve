@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Nav from "./Nav";
 import PostCard from "./PostCard";
+import Avatar from "./Avatar";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL } from "../config/api";
 
@@ -11,7 +12,8 @@ const Feed = () => {
   const [error, setError] = useState("");
   const navigate = useNavigate();
   const { user } = useAuth();
-  const userInitial = (user?.user?.username || "S").charAt(0).toUpperCase();
+  const username = user?.user?.username || "S";
+  const userProfilePic = user?.user?.profilePic || "";
 
   const fetchPosts = useCallback(async () => {
     setLoading(true);
@@ -45,6 +47,10 @@ const Feed = () => {
     );
   };
 
+  const handlePostDeleted = (deletedPostId) => {
+    setPosts((current) => current.filter((item) => item._id !== deletedPostId));
+  };
+
   return (
     <div className="app-shell">
       <Nav />
@@ -61,7 +67,9 @@ const Feed = () => {
               className="feed-compose-bar"
               onClick={() => navigate("/addpost")}
             >
-              <span className="compose-avatar" aria-hidden="true">{userInitial}</span>
+              <span className="compose-avatar" aria-hidden="true">
+                <Avatar src={userProfilePic} name={username} />
+              </span>
               <span className="compose-placeholder">What’s a small win today?</span>
               <span className="compose-submit">Share</span>
             </button>
@@ -92,6 +100,7 @@ const Feed = () => {
                     key={post._id || `${post.username}-${index}`}
                     post={post}
                     onPostUpdated={handlePostUpdated}
+                    onPostDeleted={handlePostDeleted}
                   />
                 ))}
               </div>

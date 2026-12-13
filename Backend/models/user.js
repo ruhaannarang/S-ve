@@ -23,6 +23,11 @@ const userSchema = new mongoose.Schema(
       trim: true,
       maxlength: 300,
     },
+    profilePic: {
+      type: String,
+      default: "",
+      trim: true,
+    },
     bonds: {
       type: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
       default: [],

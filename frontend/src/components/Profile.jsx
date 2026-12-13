@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Nav from "./Nav";
 import PostCard from "./PostCard";
+import Avatar from "./Avatar";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
+import { uploadImageToCloudinary } from "../utils/cloudinary";
 
 const Profile = () => {
   const { username: routeUsername } = useParams();
@@ -25,6 +27,8 @@ const Profile = () => {
   const [bioDraft, setBioDraft] = useState("");
   const [savingBio, setSavingBio] = useState(false);
   const [bioError, setBioError] = useState("");
+  const [uploadingPic, setUploadingPic] = useState(false);
+  const [picError, setPicError] = useState("");
   const [bondBusy, setBondBusy] = useState(false);
 
   const loadProfile = useCallback(async () => {
@@ -74,6 +78,71 @@ const Profile = () => {
   const isOwnProfile = Boolean(
     loggedInUsername && profile?.username && loggedInUsername === profile.username,
   );
+
+  const updateProfilePicUrl = async (nextUrl) => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+
+    const response = await fetch(`${API_BASE_URL}/api/users/profile/picture`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "auth-token": token,
+      },
+      body: JSON.stringify({ profilePic: nextUrl }),
+    });
+    const data = await parseJsonSafe(response);
+    if (!response.ok || data?.__nonJson) {
+      throw new Error(getFriendlyApiError(response, data, "Could not update profile picture"));
+    }
+
+    const updatedPic = data.user?.profilePic ?? nextUrl;
+    setProfile((prev) => (prev ? { ...prev, profilePic: updatedPic } : prev));
+    if (data?.user) {
+      setUser({ success: true, user: data.user });
+    }
+    setPosts((current) =>
+      current.map((item) => ({
+        ...item,
+        authorProfilePic: item.username === loggedInUsername ? updatedPic : item.authorProfilePic,
+        comments: Array.isArray(item.comments)
+          ? item.comments.map((c) =>
+              c.username === loggedInUsername ? { ...c, profilePic: updatedPic } : c,
+            )
+          : item.comments,
+      })),
+    );
+  };
+
+  const handleProfilePicChange = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || uploadingPic) return;
+
+    setUploadingPic(true);
+    setPicError("");
+    try {
+      const secureUrl = await uploadImageToCloudinary(file);
+      await updateProfilePicUrl(secureUrl);
+    } catch (uploadError) {
+      setPicError(uploadError.message || "Could not upload profile photo.");
+    } finally {
+      setUploadingPic(false);
+    }
+  };
+
+  const handleRemoveProfilePic = async () => {
+    if (uploadingPic) return;
+    setUploadingPic(true);
+    setPicError("");
+    try {
+      await updateProfilePicUrl("");
+    } catch (removeError) {
+      setPicError(removeError.message || "Could not remove profile photo.");
+    } finally {
+      setUploadingPic(false);
+    }
+  };
 
   const handleSaveBio = async (event) => {
     event.preventDefault();
@@ -139,6 +208,10 @@ const Profile = () => {
     );
   };
 
+  const handlePostDeleted = (deletedPostId) => {
+    setPosts((current) => current.filter((item) => item._id !== deletedPostId));
+  };
+
   const joinedLabel = profile?.createdAt
     ? new Date(profile.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" })
     : "";
@@ -168,8 +241,33 @@ const Profile = () => {
           <>
             <section className="profile-hero-card">
               <div className="profile-hero-top">
-                <div className={`profile-hero-avatar${isOwnProfile ? " own" : ""}`}>
-                  {profile.username.charAt(0).toUpperCase()}
+                <div className="profile-avatar-col">
+                  <div className={`profile-hero-avatar${isOwnProfile ? " own" : ""}`}>
+                    <Avatar src={profile.profilePic} name={profile.username} />
+                  </div>
+                  {isOwnProfile && (
+                    <div className="profile-pic-actions">
+                      <label className="profile-pic-btn" htmlFor="profile-pic-input">
+                        {uploadingPic ? "Uploading…" : profile.profilePic ? "Change photo" : "Add photo"}
+                        <input
+                          id="profile-pic-input"
+                          type="file"
+                          accept="image/*"
+                          disabled={uploadingPic}
+                          onChange={handleProfilePicChange}
+                        />
+                      </label>
+                      {profile.profilePic && !uploadingPic && (
+                        <button
+                          type="button"
+                          className="profile-pic-remove"
+                          onClick={handleRemoveProfilePic}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="profile-hero-info">
@@ -214,6 +312,7 @@ const Profile = () => {
                       {bioError && <div className="post-action-error" role="alert">{bioError}</div>}
                     </form>
                   )}
+                  {picError && <div className="post-action-error" role="alert" style={{ margin: "10px 0 0" }}>{picError}</div>}
                 </div>
 
                 <div className="profile-hero-actions">
@@ -298,7 +397,9 @@ const Profile = () => {
                         to={`/profile/${encodeURIComponent(friend.username)}`}
                         className="profile-bond-chip"
                       >
-                        <span className="profile-bond-dot">{friend.username.charAt(0).toUpperCase()}</span>
+                        <span className="profile-bond-dot">
+                          <Avatar src={friend.profilePic} name={friend.username} />
+                        </span>
                         <span>{friend.username}</span>
                       </Link>
                     ))}
@@ -344,6 +445,7 @@ const Profile = () => {
                       <PostCard
                         post={post}
                         onPostUpdated={handlePostUpdated}
+                        onPostDeleted={handlePostDeleted}
                       />
                     </div>
                   ))}

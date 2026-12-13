@@ -1,6 +1,7 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const Notification = require("../models/Notification");
+const User = require("../models/user");
 const fetchuser = require("../middleware/fetchuser");
 
 const router = express.Router();
@@ -8,12 +9,26 @@ const router = express.Router();
 // Get latest notifications + unread count for the logged-in user
 router.get("/", fetchuser, async (req, res) => {
   try {
-    const [notifications, unreadCount] = await Promise.all([
+    const [rawNotifications, unreadCount] = await Promise.all([
       Notification.find({ recipient: req.user.id })
         .sort({ updatedAt: -1 })
-        .limit(40),
+        .limit(40)
+        .lean(),
       Notification.countDocuments({ recipient: req.user.id, read: false }),
     ]);
+
+    const actorIds = Array.from(
+      new Set(rawNotifications.map((item) => item.actor?.toString()).filter(Boolean)),
+    );
+    const actors = actorIds.length
+      ? await User.find({ _id: { $in: actorIds } }).select("profilePic").lean()
+      : [];
+    const picByActor = new Map(actors.map((a) => [a._id.toString(), a.profilePic || ""]));
+
+    const notifications = rawNotifications.map((item) => ({
+      ...item,
+      actorProfilePic: picByActor.get(item.actor?.toString()) || "",
+    }));
 
     return res.json({ notifications, unreadCount });
   } catch (error) {

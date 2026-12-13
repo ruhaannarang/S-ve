@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import Nav from "./Nav";
+import Avatar from "./Avatar";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
 
@@ -143,7 +144,7 @@ const Bonds = () => {
                       <article className="bond-card pending" key={requester._id}>
                         <div className="bond-card-main">
                           <Link to={`/profile/${encodeURIComponent(requester.username)}`} className="bond-avatar yellow">
-                            {requester.username.charAt(0).toUpperCase()}
+                            <Avatar src={requester.profilePic} name={requester.username} />
                           </Link>
                           <div className="bond-meta">
                             <Link to={`/profile/${encodeURIComponent(requester.username)}`} className="bond-name">
@@ -253,7 +254,7 @@ const Bonds = () => {
                     <article className="bond-card" key={member._id}>
                       <div className="bond-card-main">
                         <Link to={`/profile/${encodeURIComponent(member.username)}`} className="bond-avatar">
-                          {member.username.charAt(0).toUpperCase()}
+                          <Avatar src={member.profilePic} name={member.username} />
                         </Link>
                         <div className="bond-meta">
                           <Link to={`/profile/${encodeURIComponent(member.username)}`} className="bond-name">

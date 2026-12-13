@@ -3,6 +3,7 @@ import Nav from "./Nav";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL } from "../config/api";
+import { uploadImageToCloudinary } from "../utils/cloudinary";
 
 const AddPost = () => {
   const { user } = useAuth();
@@ -23,14 +24,8 @@ const AddPost = () => {
     setUploading(true);
     setError("");
     try {
-      const data = new FormData();
-      data.append("file", file);
-      data.append("upload_preset", "s+ve_posts");
-      data.append("cloud_name", "danmv4rdq");
-      const response = await fetch("https://api.cloudinary.com/v1_1/danmv4rdq/image/upload", { method: "POST", body: data });
-      const uploaded = await response.json();
-      if (!response.ok || !uploaded.secure_url) throw new Error("That image couldn’t be uploaded. Try another one.");
-      setImage(uploaded.secure_url);
+      const secureUrl = await uploadImageToCloudinary(file);
+      setImage(secureUrl);
     } catch (uploadError) {
       setError(uploadError.message || "That image couldn’t be uploaded. Please try again.");
       setPreview("");

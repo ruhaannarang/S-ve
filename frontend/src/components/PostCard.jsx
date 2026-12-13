@@ -5,10 +5,12 @@ import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api"
 import { REACTIONS, REACTION_MAP } from "../utils/reactions";
 import { formatTimeAgo } from "../utils/notifications";
 import ReactionIcon from "./ReactionIcon";
+import Avatar from "./Avatar";
 
-const PostCard = ({ post, onPostUpdated }) => {
+const PostCard = ({ post, onPostUpdated, onPostDeleted }) => {
   const { user } = useAuth();
   const currentUserId = user?.user?._id;
+  const currentUsername = user?.user?.username;
   const pickerRef = useRef(null);
 
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -16,6 +18,9 @@ const PostCard = ({ post, onPostUpdated }) => {
   const [commentText, setCommentText] = useState("");
   const [reacting, setReacting] = useState(false);
   const [commenting, setCommenting] = useState(false);
+  const [deletingPost, setDeletingPost] = useState(false);
+  const [confirmDeletePost, setConfirmDeletePost] = useState(false);
+  const [deletingCommentId, setDeletingCommentId] = useState("");
   const [actionError, setActionError] = useState("");
 
   useEffect(() => {
@@ -30,6 +35,7 @@ const PostCard = ({ post, onPostUpdated }) => {
   }, [pickerOpen]);
 
   const username = post.username || "Community member";
+  const isPostOwner = Boolean(currentUsername && currentUsername === username);
   const subtitle = post.createdAt ? formatTimeAgo(post.createdAt) : "Sharing a little good";
   const likes = Array.isArray(post.likes) ? post.likes : [];
   const comments = Array.isArray(post.comments) ? post.comments : [];
@@ -126,11 +132,63 @@ const PostCard = ({ post, onPostUpdated }) => {
     }
   };
 
+  const handleDeletePost = async () => {
+    const token = localStorage.getItem("token");
+    if (!token || deletingPost) return;
+
+    setDeletingPost(true);
+    setActionError("");
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/posts/${post._id}`, {
+        method: "DELETE",
+        headers: { "auth-token": token },
+      });
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "Could not delete post"));
+      }
+      onPostDeleted?.(post._id);
+    } catch (deleteError) {
+      setActionError(deleteError.message || "Could not delete post.");
+      setConfirmDeletePost(false);
+    } finally {
+      setDeletingPost(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId) => {
+    const token = localStorage.getItem("token");
+    if (!token || !commentId || deletingCommentId) return;
+
+    setDeletingCommentId(commentId);
+    setActionError("");
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/posts/${post._id}/comment/${commentId}`, {
+        method: "DELETE",
+        headers: { "auth-token": token },
+      });
+      const data = await parseJsonSafe(response);
+      if (!response.ok || data?.__nonJson) {
+        throw new Error(getFriendlyApiError(response, data, "Could not delete comment"));
+      }
+      if (!data?._id) {
+        throw new Error("Unexpected response from server.");
+      }
+      onPostUpdated?.(data);
+    } catch (deleteError) {
+      setActionError(deleteError.message || "Could not delete comment.");
+    } finally {
+      setDeletingCommentId("");
+    }
+  };
+
   return (
     <article className="post-card">
       <div className="post-header">
         <Link to={`/profile/${encodeURIComponent(username)}`} className="post-avatar" aria-label={`View ${username}'s profile`}>
-          {username.charAt(0).toUpperCase()}
+          <Avatar src={post.authorProfilePic} name={username} />
         </Link>
         <div className="post-author">
           <Link to={`/profile/${encodeURIComponent(username)}`} className="post-author-link">
@@ -138,6 +196,40 @@ const PostCard = ({ post, onPostUpdated }) => {
           </Link>
           <span>{subtitle}</span>
         </div>
+
+        {isPostOwner && (
+          <div className="post-header-actions">
+            {!confirmDeletePost ? (
+              <button
+                type="button"
+                className="post-delete-btn"
+                onClick={() => setConfirmDeletePost(true)}
+                aria-label="Delete post"
+              >
+                Delete
+              </button>
+            ) : (
+              <div className="post-delete-confirm">
+                <button
+                  type="button"
+                  className="post-delete-confirm-btn"
+                  onClick={handleDeletePost}
+                  disabled={deletingPost}
+                >
+                  {deletingPost ? "Deleting…" : "Confirm"}
+                </button>
+                <button
+                  type="button"
+                  className="post-delete-cancel-btn"
+                  onClick={() => setConfirmDeletePost(false)}
+                  disabled={deletingPost}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {post.image && (
@@ -228,17 +320,37 @@ const PostCard = ({ post, onPostUpdated }) => {
             <div className="comments-list">
               {comments.map((comment, index) => {
                 const author = comment.username || "Member";
+                const canDeleteComment = Boolean(
+                  comment._id &&
+                    currentUserId &&
+                    (comment.userId === currentUserId ||
+                      currentUsername === author ||
+                      isPostOwner),
+                );
                 return (
                   <div className="comment-item" key={comment._id || `${author}-${index}`}>
                     <Link to={`/profile/${encodeURIComponent(author)}`} className="comment-avatar">
-                      {author.charAt(0).toUpperCase()}
+                      <Avatar src={comment.profilePic} name={author} />
                     </Link>
                     <div className="comment-bubble">
                       <div className="comment-meta">
                         <Link to={`/profile/${encodeURIComponent(author)}`}>
                           <strong>{author}</strong>
                         </Link>
-                        <span>{formatTimeAgo(comment.createdAt)}</span>
+                        <div className="comment-meta-right">
+                          <span>{formatTimeAgo(comment.createdAt)}</span>
+                          {canDeleteComment && (
+                            <button
+                              type="button"
+                              className="comment-delete-btn"
+                              onClick={() => handleDeleteComment(comment._id)}
+                              disabled={deletingCommentId === comment._id}
+                              aria-label="Delete comment"
+                            >
+                              {deletingCommentId === comment._id ? "…" : "Delete"}
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p>{comment.text}</p>
                     </div>

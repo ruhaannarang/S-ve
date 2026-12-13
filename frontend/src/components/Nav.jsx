@@ -5,6 +5,7 @@ import { API_BASE_URL, parseJsonSafe } from "../config/api";
 import { formatTimeAgo, getNotificationDetails } from "../utils/notifications";
 import Brand from "./Brand";
 import ReactionIcon from "./ReactionIcon";
+import Avatar from "./Avatar";
 
 const Nav = () => {
   const { user, loading, logout } = useAuth();
@@ -130,7 +131,7 @@ const Nav = () => {
 
   const username = user?.user?.username || "friend";
   const email = user?.user?.email;
-  const initial = username.charAt(0).toUpperCase();
+  const profilePic = user?.user?.profilePic || "";
   const pendingBondCount = Array.isArray(user?.user?.bondRequests)
     ? user.user.bondRequests.length
     : 0;
@@ -216,7 +217,9 @@ const Nav = () => {
                           onClick={() => handleOpenNotification(item)}
                         >
                           <span className="notif-item-avatar">
-                            {info.actor.charAt(0).toUpperCase()}
+                            <span className="notif-avatar-frame">
+                              <Avatar src={item.actorProfilePic} name={info.actor} />
+                            </span>
                             <span className="notif-item-badge" aria-hidden="true">
                               <ReactionIcon type={info.iconType} size={13} />
                             </span>
@@ -252,7 +255,7 @@ const Nav = () => {
             title={email ? `${username} (${email})` : username}
             aria-label={`${username}'s profile`}
           >
-            {initial}
+            <Avatar src={profilePic} name={username} />
           </Link>
           <button type="button" className="logout-button" onClick={handleLogout}>
             Log out

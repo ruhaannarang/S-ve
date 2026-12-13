@@ -5,6 +5,7 @@ import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
 import { formatTimeAgo, getNotificationDetails } from "../utils/notifications";
 import ReactionIcon from "./ReactionIcon";
+import Avatar from "./Avatar";
 
 const Notifications = () => {
   const { user, loading: authLoading } = useAuth();
@@ -169,7 +170,9 @@ const Notifications = () => {
                       onClick={() => handleOpen(item)}
                     >
                       <span className="notif-item-avatar">
-                        {info.actor.charAt(0).toUpperCase()}
+                        <span className="notif-avatar-frame">
+                          <Avatar src={item.actorProfilePic} name={info.actor} />
+                        </span>
                         <span className="notif-item-badge" aria-hidden="true">
                           <ReactionIcon type={info.iconType} size={13} />
                         </span>

@@ -14,6 +14,7 @@ const Posts = require("./models/Posts");
 const Message = require("./models/Message");
 const mongoose = require("mongoose");
 const Chat = require("./models/Chat");
+const enrichPostsWithProfilePics = require("./utils/enrichPosts");
 
 const app = express();
 dotenv.config();
@@ -113,7 +114,8 @@ app.post("/addpost", async (req, res) => {
 app.get("/getposts", async (req, res) => {
   try {
     const posts = await Posts.find({}).sort({ createdAt: -1 });
-    res.json(posts);
+    const enrichedPosts = await enrichPostsWithProfilePics(posts);
+    res.json(enrichedPosts);
   } catch (error) {
     console.error(error);
     res.status(500).send("Error fetching posts");

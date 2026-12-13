@@ -5,6 +5,7 @@ const User = require("../models/user");
 const Posts = require("../models/Posts");
 const Notification = require("../models/Notification");
 const fetchuser = require("../middleware/fetchuser");
+const enrichPostsWithProfilePics = require("../utils/enrichPosts");
 
 const router = express.Router();
 
@@ -33,6 +34,7 @@ const toPublicSummary = (user, viewer = null) => ({
   _id: user._id,
   username: user.username,
   bio: user.bio || "",
+  profilePic: user.profilePic || "",
   bondsCount: Array.isArray(user.bonds) ? user.bonds.length : 0,
   bondStatus: viewer ? getBondStatus(viewer, user._id) : undefined,
 });
@@ -42,7 +44,7 @@ router.get("/", fetchuser, async (req, res) => {
   try {
     const [currentUser, allUsers] = await Promise.all([
       User.findById(req.user.id).select("-password"),
-      User.find({}).select("username bio bonds createdAt").sort({ createdAt: -1 }),
+      User.find({}).select("username bio profilePic bonds createdAt").sort({ createdAt: -1 }),
     ]);
 
     if (!currentUser) {
@@ -281,10 +283,10 @@ router.get("/profile/:username", async (req, res) => {
     const { username } = req.params;
     const viewerId = getOptionalUserId(req);
 
-    const [profileUser, posts, viewer] = await Promise.all([
+    const [profileUser, rawPosts, viewer] = await Promise.all([
       User.findOne({ username })
-        .select("username bio bonds createdAt")
-        .populate("bonds", "username bio"),
+        .select("username bio profilePic bonds createdAt")
+        .populate("bonds", "username bio profilePic"),
       Posts.find({ username }).sort({ createdAt: -1 }),
       viewerId ? User.findById(viewerId).select("bonds bondRequests sentBondRequests") : null,
     ]);
@@ -293,11 +295,14 @@ router.get("/profile/:username", async (req, res) => {
       return res.status(404).json({ error: "User not found" });
     }
 
+    const posts = await enrichPostsWithProfilePics(rawPosts);
+
     const bondsList = Array.isArray(profileUser.bonds)
       ? profileUser.bonds.map((b) => ({
           _id: b._id,
           username: b.username,
           bio: b.bio || "",
+          profilePic: b.profilePic || "",
         }))
       : [];
 
@@ -306,6 +311,7 @@ router.get("/profile/:username", async (req, res) => {
         _id: profileUser._id,
         username: profileUser.username,
         bio: profileUser.bio || "",
+        profilePic: profileUser.profilePic || "",
         createdAt: profileUser.createdAt,
         bondsCount: bondsList.length,
         bonds: bondsList,
@@ -341,6 +347,31 @@ router.put("/profile/bio", fetchuser, async (req, res) => {
   } catch (error) {
     console.error("Update bio error:", error);
     return res.status(500).json({ error: "Could not update bio" });
+  }
+});
+
+// Update or remove the signed-in user's profile picture
+router.put("/profile/picture", fetchuser, async (req, res) => {
+  try {
+    const profilePic = typeof req.body.profilePic === "string" ? req.body.profilePic.trim() : "";
+    if (profilePic && !/^https?:\/\/.+/.test(profilePic)) {
+      return res.status(400).json({ error: "Invalid profile picture URL" });
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user.id,
+      { profilePic },
+      { new: true },
+    ).select("-password");
+
+    if (!updatedUser) {
+      return res.status(404).json({ error: "User not found" });
+    }
+
+    return res.json({ success: true, user: updatedUser });
+  } catch (error) {
+    console.error("Update profile picture error:", error);
+    return res.status(500).json({ error: "Could not update profile picture" });
   }
 });
 
