@@ -1,7 +1,7 @@
 import { bytesToUtf8, fromBase64, randomBytes, toBase64, utf8ToBytes } from "./primitives.js";
 
 const DB_NAME = "sve_e2ee_keystore_v1";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORES = {
   IDENTITIES: "identities",
@@ -9,6 +9,7 @@ const STORES = {
   PEER_TRUST: "peerTrust",
   LOCAL_WRAPPERS: "localWrappers",
   CACHED_MESSAGES: "cachedMessages",
+  PENDING_OUTGOING: "pendingOutgoing",
 };
 
 let openDbPromise = null;
@@ -42,6 +43,11 @@ function openKeystoreDb() {
         const msgStore = db.createObjectStore(STORES.CACHED_MESSAGES, { keyPath: "id" });
         msgStore.createIndex("byUserConversation", "userConvKey", { unique: false });
         msgStore.createIndex("byUser", "userId", { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.PENDING_OUTGOING)) {
+        const pendingStore = db.createObjectStore(STORES.PENDING_OUTGOING, { keyPath: "id" });
+        pendingStore.createIndex("byUserConversation", "userConvKey", { unique: false });
+        pendingStore.createIndex("byUser", "userId", { unique: false });
       }
     };
 
@@ -200,6 +206,98 @@ export async function getCachedMessagesMap(userId, conversationId) {
   return decoded;
 }
 
+export async function savePendingOutgoingEncrypted({
+  userId,
+  conversationId,
+  peerId,
+  clientMessageId,
+  plaintext,
+  createdAt,
+}) {
+  const wrapKey = await getOrCreateLocalWrappingKey(userId);
+  const iv = randomBytes(12);
+  const userConvKey = `${userId}:${conversationId}`;
+  const id = `${userConvKey}:${clientMessageId}`;
+  const aad = utf8ToBytes(`S+ve-Pending-v1:${id}`);
+
+  const cipherBuf = await globalThis.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: aad, tagLength: 128 },
+    wrapKey,
+    utf8ToBytes(
+      JSON.stringify({
+        clientMessageId: String(clientMessageId),
+        conversationId: String(conversationId),
+        peerId: String(peerId),
+        plaintext,
+        createdAt,
+      }),
+    ),
+  );
+
+  await runTx(STORES.PENDING_OUTGOING, "readwrite", (store) =>
+    store.put({
+      id,
+      userId: String(userId),
+      userConvKey,
+      clientMessageId: String(clientMessageId),
+      createdAt,
+      iv: toBase64(iv),
+      ciphertext: toBase64(new Uint8Array(cipherBuf)),
+    }),
+  );
+}
+
+export async function getPendingOutgoingList(userId, conversationId) {
+  const userConvKey = `${userId}:${conversationId}`;
+  const rows = await runTx(STORES.PENDING_OUTGOING, "readonly", (store) =>
+    store.index("byUserConversation").getAll(userConvKey),
+  );
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+
+  const wrapKey = await getOrCreateLocalWrappingKey(userId);
+  const items = [];
+
+  for (const row of rows) {
+    try {
+      const aad = utf8ToBytes(`S+ve-Pending-v1:${row.id}`);
+      const plainBuf = await globalThis.crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: fromBase64(row.iv), additionalData: aad, tagLength: 128 },
+        wrapKey,
+        fromBase64(row.ciphertext),
+      );
+      items.push(JSON.parse(bytesToUtf8(new Uint8Array(plainBuf))));
+    } catch {
+      // Ignore unreadable local pending entry
+    }
+  }
+
+  return items.sort(
+    (a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime(),
+  );
+}
+
+export async function removePendingOutgoing({ userId, conversationId, clientMessageId }) {
+  const id = `${userId}:${conversationId}:${clientMessageId}`;
+  await runTx(STORES.PENDING_OUTGOING, "readwrite", (store) => store.delete(id));
+}
+
+export async function clearUserSessions(userId) {
+  const db = await openKeystoreDb();
+  const uid = String(userId);
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(STORES.CONVERSATIONS, "readwrite");
+    const store = tx.objectStore(STORES.CONVERSATIONS);
+    const req = store.index("byUser").getAllKeys(uid);
+    req.onsuccess = () => {
+      for (const key of req.result || []) {
+        store.delete(key);
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function wipeUserKeystore(userId) {
   const db = await openKeystoreDb();
   const uid = String(userId);
@@ -224,5 +322,6 @@ export async function wipeUserKeystore(userId) {
     deleteByUserIndex(STORES.CONVERSATIONS),
     deleteByUserIndex(STORES.PEER_TRUST),
     deleteByUserIndex(STORES.CACHED_MESSAGES),
+    deleteByUserIndex(STORES.PENDING_OUTGOING),
   ]);
 }

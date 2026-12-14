@@ -981,4 +981,300 @@ function describeServerSuite() {
       eveSocket.disconnect();
     }
   });
+
+  test("Automatic key setup, restore + SPK/OPK refresh + epoch rotation, wrong-password/network rules, and Pending message queue", async () => {
+    function createFakeIndexedDB() {
+      const profiles = new Map();
+      let activeProfile = "default";
+      const schemas = new Map();
+
+      const getActiveStoreData = () => {
+        if (!profiles.has(activeProfile)) profiles.set(activeProfile, new Map());
+        return profiles.get(activeProfile);
+      };
+
+      const makeReq = (executor) => {
+        const req = { result: undefined, error: null, onsuccess: null, onerror: null };
+        queueMicrotask(() => {
+          try {
+            req.result = executor();
+            req.onsuccess?.({ target: req });
+          } catch (err) {
+            req.error = err;
+            req.onerror?.({ target: req });
+          }
+        });
+        return req;
+      };
+
+      const ensureStore = (name) => {
+        const storeData = getActiveStoreData();
+        if (!storeData.has(name)) storeData.set(name, new Map());
+        return storeData.get(name);
+      };
+
+      const db = {
+        objectStoreNames: {
+          contains: (name) => schemas.has(name),
+        },
+        createObjectStore(name, opts) {
+          schemas.set(name, { keyPath: opts?.keyPath || "id", indexes: new Map() });
+          ensureStore(name);
+          return {
+            createIndex(indexName, keyPath) {
+              schemas.get(name).indexes.set(indexName, keyPath);
+            },
+          };
+        },
+        transaction(storeName) {
+          const tx = { oncomplete: null, onerror: null, onabort: null, error: null };
+          const map = ensureStore(storeName);
+          const schema = schemas.get(storeName);
+
+          const wrapOp = (fn) => {
+            const req = makeReq(fn);
+            queueMicrotask(() => tx.oncomplete?.({ target: tx }));
+            return req;
+          };
+
+          const makeIndexView = (indexName) => {
+            const field = schema.indexes.get(indexName);
+            return {
+              getAll: (val) =>
+                wrapOp(() => Array.from(map.values()).filter((r) => r[field] === val)),
+              getAllKeys: (val) =>
+                wrapOp(() =>
+                  Array.from(map.entries())
+                    .filter(([, r]) => r[field] === val)
+                    .map(([k]) => k),
+                ),
+            };
+          };
+
+          tx.objectStore = () => ({
+            get: (key) => wrapOp(() => map.get(key)),
+            put: (value) =>
+              wrapOp(() => {
+                const key = value[schema.keyPath];
+                map.set(key, value);
+                return key;
+              }),
+            delete: (key) => wrapOp(() => map.delete(key)),
+            index: makeIndexView,
+          });
+
+          return tx;
+        },
+      };
+
+      return {
+        open() {
+          const req = { result: db, onupgradeneeded: null, onsuccess: null, onerror: null };
+          queueMicrotask(() => {
+            req.onupgradeneeded?.({ target: req });
+            req.onsuccess?.({ target: req });
+          });
+          return req;
+        },
+        useProfile(name) {
+          activeProfile = name;
+        },
+        resetProfileData() {
+          profiles.set(activeProfile, new Map());
+        },
+        dumpStore(name) {
+          return Array.from((getActiveStoreData().get(name) || new Map()).values());
+        },
+      };
+    }
+
+    const fakeIdb = createFakeIndexedDB();
+    globalThis.indexedDB = fakeIdb;
+    globalThis.__SVE_API_BASE_URL__ = baseUrl;
+
+    const manager = await import("../../frontend/src/crypto/e2eeManager.js");
+    const {
+      ensureLocalIdentity,
+      flushPendingMessages,
+      getPendingMessagesForConversation,
+      processEncryptedEnvelopes,
+      sendEncryptedMessage,
+      setupKeysOnAuth,
+    } = manager;
+
+    // Fresh user Dan (never had E2EE keys) bonded with Alice
+    const danId = new mongoose.Types.ObjectId().toString();
+    const danToken = jwt.sign({ user: { id: danId } }, process.env.JWT_SECRET);
+    const aliceDoc = stores.users.get(aliceId);
+    aliceDoc.bonds.push(danId);
+    stores.users.set(danId, { _id: danId, username: "dan", bonds: [aliceId], bio: "" });
+
+    // Clear Alice's server bundle/conversations to test automated signup + restore cleanly
+    stores.bundles.delete(aliceId);
+    stores.conversations.clear();
+    stores.messages.length = 0;
+
+    // 1. Alice signs up with 5-char password ("pass1") on Profile 1: keys + backup created silently & serialized
+    fakeIdb.useProfile("alice-p1");
+    const [setup1, setup2] = await Promise.all([
+      setupKeysOnAuth({ userId: aliceId, password: "pass1", token: aliceToken }),
+      ensureLocalIdentity(aliceId, aliceToken),
+    ]);
+    assert.equal(setup1.status, "ready");
+    assert.equal(setup2.status, "ready");
+    assert.equal(setup1.identity.fingerprint, setup2.identity.fingerprint);
+    const origFingerprint = setup1.identity.fingerprint;
+    const origSpkId = setup1.identity.activeSpkId;
+    const origBackupBeforeWrongPass = stores.bundles.get(aliceId).encryptedBackup.encryptedBlob;
+
+    // 2. Alice opens conversation with Dan BEFORE Dan has any keys -> input works -> Pending stored encrypted in IndexedDB
+    const danConvRes = await fetch(`${baseUrl}/api/direct-chat/conversations/${danId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "auth-token": aliceToken },
+      body: JSON.stringify({}),
+    });
+    const { conversation: aliceDanConv } = await danConvRes.json();
+
+    const pendingMsg = await sendEncryptedMessage({
+      userId: aliceId,
+      peerId: danId,
+      conversationId: aliceDanConv.conversationId,
+      keyEpoch: aliceDanConv.keyEpoch,
+      plaintext: "Welcome when you log in Dan!",
+      token: aliceToken,
+    });
+    assert.equal(pendingMsg.pending, true);
+    assert.equal(stores.messages.length, 0); // NOT sent to server yet
+
+    // Pending row in IndexedDB must NOT expose plaintext AND cachedMessages must NOT cache it as sent yet
+    const pendingRowsRaw = JSON.stringify(fakeIdb.dumpStore("pendingOutgoing"));
+    assert.equal(pendingRowsRaw.includes("Welcome when you log in Dan!"), false);
+    assert.equal(fakeIdb.dumpStore("cachedMessages").length, 0);
+
+    // 3. Saved token on a fresh browser profile (no local keys) with server backup -> must ask to log in again & NOT overwrite backup
+    fakeIdb.useProfile("alice-saved-token-no-keys");
+    const savedTokenCheck = await ensureLocalIdentity(aliceId, aliceToken);
+    assert.equal(savedTokenCheck.status, "needs_login");
+    assert.equal(
+      stores.bundles.get(aliceId).encryptedBackup.encryptedBlob,
+      origBackupBeforeWrongPass,
+    );
+
+    // 4. Network error during setupKeysOnAuth must NOT overwrite server backup or generate fresh keys
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).includes("/api/e2ee/keys/backup")) {
+        return new Response(JSON.stringify({ error: "Upstream unavailable" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return realFetch(url, opts);
+    };
+    await assert.rejects(
+      setupKeysOnAuth({ userId: aliceId, password: "pass1", token: aliceToken }),
+    );
+    globalThis.fetch = realFetch;
+    assert.equal(stores.bundles.get(aliceId).identityDhKey, setup1.identity.identityDh.publicKey);
+    assert.equal(
+      stores.bundles.get(aliceId).encryptedBackup.encryptedBlob,
+      origBackupBeforeWrongPass,
+    );
+
+    // 5. Correct password login on a fresh profile restores same identity, publishes new SPK, replaces OPKs, and rotates epochs
+    fakeIdb.useProfile("alice-p3-restored");
+    const oldOpkIds = stores.bundles.get(aliceId).oneTimePreKeys.map((k) => k.keyId);
+    const epochBeforeRestore = aliceDanConv.keyEpoch;
+    const restoredAlice = await setupKeysOnAuth({
+      userId: aliceId,
+      password: "pass1",
+      token: aliceToken,
+    });
+    assert.equal(restoredAlice.status, "ready");
+    assert.equal(restoredAlice.restored, true);
+    assert.equal(restoredAlice.identity.fingerprint, origFingerprint);
+    assert.ok(restoredAlice.identity.activeSpkId > origSpkId);
+
+    const newServerBundle = stores.bundles.get(aliceId);
+    assert.equal(newServerBundle.signedPreKey.keyId, restoredAlice.identity.activeSpkId);
+    assert.equal(newServerBundle.oneTimePreKeys.length, 20);
+    // Replaced OPKs match restored device's private OPKs (none of old stale OPKs left)
+    assert.notDeepEqual(
+      newServerBundle.oneTimePreKeys.map((k) => k.keyId),
+      oldOpkIds,
+    );
+    // Conversation epoch rotated
+    const convAfterRestore = await DirectConversation.findById(aliceDanConv.conversationId);
+    assert.equal(convAfterRestore.keyEpoch, epochBeforeRestore + 1);
+
+    // 6. Wrong-password decrypt (old passphrase backup) creates fresh keys instead
+    fakeIdb.useProfile("alice-wrong-pass");
+    const wrongPassReset = await setupKeysOnAuth({
+      userId: aliceId,
+      password: "different-password",
+      token: aliceToken,
+    });
+    assert.equal(wrongPassReset.status, "ready");
+    assert.equal(wrongPassReset.restored, false);
+    assert.notEqual(wrongPassReset.identity.fingerprint, origFingerprint);
+
+    // Switch back to Alice's Profile 1, where she ALREADY had a pending message queued before Dan ever signed up!
+    // Re-sync Alice Profile 1 against the latest server epoch cleanly
+    fakeIdb.useProfile("alice-p1");
+    await setupKeysOnAuth({ userId: aliceId, password: "pass1", token: aliceToken });
+    const convBeforeDanJoin = await DirectConversation.findById(aliceDanConv.conversationId);
+
+    // Verify Alice Profile 1 still holds her Pending message encrypted in IndexedDB (not cached as sent yet)
+    const pendingBeforeDan = await getPendingMessagesForConversation(
+      aliceId,
+      aliceDanConv.conversationId,
+    );
+    assert.equal(pendingBeforeDan.length, 1);
+    assert.equal(pendingBeforeDan[0].clientMessageId, pendingMsg.clientMessageId);
+
+    // Dan signs up on Profile 2 ("dan-p2") -> creates keys silently!
+    fakeIdb.useProfile("dan-p2");
+    const danSetup = await setupKeysOnAuth({
+      userId: danId,
+      password: "dan-pass-1",
+      token: danToken,
+    });
+    assert.equal(danSetup.status, "ready");
+
+    // Back on Alice Profile 1: flush Pending using the EXACT same clientMessageId
+    fakeIdb.useProfile("alice-p1");
+    const flushed = await flushPendingMessages({
+      userId: aliceId,
+      peerId: danId,
+      conversationId: aliceDanConv.conversationId,
+      keyEpoch: convBeforeDanJoin.keyEpoch,
+      token: aliceToken,
+    });
+    assert.equal(flushed.length, 1);
+    assert.equal(flushed[0].clientMessageId, pendingMsg.clientMessageId);
+    assert.equal(flushed[0].pending, false);
+    assert.equal(fakeIdb.dumpStore("pendingOutgoing").length, 0);
+    assert.equal(fakeIdb.dumpStore("cachedMessages").length, 1);
+    assert.equal(
+      JSON.stringify(stores.messages).includes("Welcome when you log in Dan!"),
+      false,
+    );
+
+    // Switch back to Dan's Profile 2 and decrypt Alice's flushed message cleanly
+    fakeIdb.useProfile("dan-p2");
+    const msgRes = await fetch(
+      `${baseUrl}/api/direct-chat/conversations/${aliceDanConv.conversationId}/messages`,
+      { headers: { "auth-token": danToken } },
+    );
+    const msgJson = await msgRes.json();
+    const danDecrypted = await processEncryptedEnvelopes({
+      userId: danId,
+      peerId: aliceId,
+      conversationId: aliceDanConv.conversationId,
+      envelopes: msgJson.messages,
+      token: danToken,
+    });
+    assert.equal(danDecrypted.at(-1).text, "Welcome when you log in Dan!");
+    assert.equal(danDecrypted.at(-1).decryptionStatus, "ok");
+  });
 }

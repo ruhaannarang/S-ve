@@ -260,8 +260,8 @@ async function deriveBackupWrappingKey(passphrase, saltBytes, iterations) {
 }
 
 export async function encryptKeyBackupBlob(passphrase, userId, vaultPayload, iterations = 310000) {
-  if (typeof passphrase !== "string" || passphrase.length < 8) {
-    throw new Error("Recovery passphrase must be at least 8 characters");
+  if (typeof passphrase !== "string" || !passphrase) {
+    throw new Error("A password is required to encrypt the key backup");
   }
   const salt = randomBytes(16);
   const wrappingKey = await deriveBackupWrappingKey(passphrase, salt, iterations);

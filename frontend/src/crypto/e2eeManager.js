@@ -1,13 +1,17 @@
 import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api.js";
 import {
   cacheDecryptedMessage,
+  clearUserSessions,
   getCachedMessagesMap,
   getConversationState,
   getIdentityRecord,
   getPeerTrust,
+  getPendingOutgoingList,
+  removePendingOutgoing,
   saveConversationState,
   saveIdentityRecord,
   savePeerTrust,
+  savePendingOutgoingEncrypted,
   wipeUserKeystore,
 } from "./keyStore.js";
 import {
@@ -32,17 +36,31 @@ const OPK_REPLENISH_THRESHOLD = 5;
 const SPK_ROTATE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SESSIONS_PER_CONV = 6;
 const conversationQueues = new Map();
+const keySetupQueues = new Map();
 
 function enqueueConversationTask(conversationId, task) {
   const key = String(conversationId);
   const previous = conversationQueues.get(key) || Promise.resolve();
   const next = previous.catch(() => {}).then(task);
-  const settled = next.finally(() => {
+  const settled = next.catch(() => {}).finally(() => {
     if (conversationQueues.get(key) === settled) {
       conversationQueues.delete(key);
     }
   });
   conversationQueues.set(key, settled);
+  return next;
+}
+
+function enqueueKeySetup(userId, task) {
+  const key = String(userId);
+  const previous = keySetupQueues.get(key) || Promise.resolve();
+  const next = previous.catch(() => {}).then(task);
+  const settled = next.catch(() => {}).finally(() => {
+    if (keySetupQueues.get(key) === settled) {
+      keySetupQueues.delete(key);
+    }
+  });
+  keySetupQueues.set(key, settled);
   return next;
 }
 
@@ -91,11 +109,54 @@ async function apiJson(path, { method = "GET", token, body } = {}) {
   return data;
 }
 
-export async function generateAndPublishFreshIdentity(userId, token) {
+async function rotateConversationKeyInternal({ userId, peerId, conversationId, token }) {
+  const res = await apiJson(`/api/direct-chat/conversations/${conversationId}/rotate`, {
+    method: "POST",
+    token,
+  });
+
+  const existing = (await getConversationState(userId, conversationId)) || {
+    peerId: String(peerId),
+    sessionsById: {},
+  };
+
+  await saveConversationState(userId, conversationId, {
+    ...existing,
+    keyEpoch: res.keyEpoch,
+    activeSendSessionId: null,
+  });
+
+  return res;
+}
+
+async function rotateAllConversations(userId, token) {
+  try {
+    const data = await apiJson("/api/direct-chat/conversations", { token });
+    const list = Array.isArray(data?.conversations) ? data.conversations : [];
+    const targets = list.filter((c) => c?.conversationId);
+    await Promise.allSettled(
+      targets.map((conv) =>
+        enqueueConversationTask(conv.conversationId, () =>
+          rotateConversationKeyInternal({
+            userId,
+            peerId: conv.peer._id,
+            conversationId: conv.conversationId,
+            token,
+          }),
+        ),
+      ),
+    );
+  } catch {
+    // Non-blocking best-effort rotation across active threads
+  }
+}
+
+async function createFreshKeysAndPublish(userId, token, { minSpkId = 1 } = {}) {
   const identityDh = generateX25519KeyPair();
   const identitySigning = generateEd25519KeyPair();
+  const spkId = Math.max(1, Number(minSpkId) || 1);
   const spkPair = generateX25519KeyPair();
-  const spkSignature = signSignedPreKey(identitySigning.secretKey, 1, spkPair.publicKey);
+  const spkSignature = signSignedPreKey(identitySigning.secretKey, spkId, spkPair.publicKey);
   const { opksMap, publicBatch, nextKeyId } = createPreKeyBatch(1, INITIAL_OPK_BATCH);
   const fingerprint = computeKeyFingerprint(identityDh.publicKey, identitySigning.publicKey);
 
@@ -104,10 +165,10 @@ export async function generateAndPublishFreshIdentity(userId, token) {
     identityDh,
     identitySigning,
     fingerprint,
-    activeSpkId: 1,
+    activeSpkId: spkId,
     signedPreKeys: [
       {
-        keyId: 1,
+        keyId: spkId,
         ...spkPair,
         signature: spkSignature,
         createdAt: Date.now(),
@@ -126,29 +187,16 @@ export async function generateAndPublishFreshIdentity(userId, token) {
     },
   });
 
+  await clearUserSessions(userId);
   await saveIdentityRecord(identityRecord);
   return { status: "ready", identity: identityRecord, hasBackup: false };
 }
 
-export async function ensureLocalIdentity(userId, token) {
-  const [localIdentity, serverStatus] = await Promise.all([
-    getIdentityRecord(userId),
-    apiJson("/api/e2ee/keys/me", { token }),
-  ]);
+export function generateAndPublishFreshIdentity(userId, token) {
+  return enqueueKeySetup(userId, () => createFreshKeysAndPublish(userId, token));
+}
 
-  if (!localIdentity) {
-    if (serverStatus.hasBackup) {
-      return {
-        status: "needs_recovery",
-        identity: null,
-        hasBackup: true,
-        serverFingerprint: serverStatus.bundle?.keyFingerprint || null,
-      };
-    }
-    const created = await generateAndPublishFreshIdentity(userId, token);
-    return { ...created, hasBackup: false };
-  }
-
+async function syncMatchingLocalIdentity(userId, localIdentity, serverStatus, token) {
   let updatedRecord = { ...localIdentity };
   const activeSpk = (updatedRecord.signedPreKeys || []).find(
     (k) => k.keyId === updatedRecord.activeSpkId,
@@ -160,7 +208,8 @@ export async function ensureLocalIdentity(userId, token) {
     serverStatus.bundle?.identitySigningKey !== updatedRecord.identitySigning.publicKey;
 
   if (spkStale) {
-    const nextSpkId = (updatedRecord.activeSpkId || 1) + 1;
+    const serverSpkId = Number(serverStatus.bundle?.signedPreKey?.keyId) || 0;
+    const nextSpkId = Math.max(updatedRecord.activeSpkId || 1, serverSpkId) + 1;
     const spkPair = generateX25519KeyPair();
     const spkSignature = signSignedPreKey(
       updatedRecord.identitySigning.secretKey,
@@ -207,19 +256,71 @@ export async function ensureLocalIdentity(userId, token) {
     await saveIdentityRecord(updatedRecord);
   }
 
-  return {
-    status: "ready",
-    identity: updatedRecord,
-    hasBackup: Boolean(serverStatus.hasBackup),
-  };
+  return updatedRecord;
 }
 
-export async function createEncryptedKeyBackup(userId, passphrase, token) {
-  const localIdentity = await getIdentityRecord(userId);
-  if (!localIdentity) {
-    throw new Error("Initialize your local E2EE keys before creating a backup");
+function hasMatchingIdentity(localIdentity, serverStatus) {
+  if (!localIdentity?.identityDh?.secretKey || !localIdentity?.identitySigning?.secretKey) {
+    return false;
   }
-  const encryptedBackup = await encryptKeyBackupBlob(passphrase, userId, localIdentity);
+  if (!serverStatus.hasBundle) return true;
+  if (
+    serverStatus.bundle?.identityDhKey &&
+    serverStatus.bundle.identityDhKey !== localIdentity.identityDh.publicKey
+  ) {
+    return false;
+  }
+  if (
+    serverStatus.bundle?.identitySigningKey &&
+    serverStatus.bundle.identitySigningKey !== localIdentity.identitySigning.publicKey
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Ensures device keys are available for a saved session token without overwriting
+ * any existing server backup when local keys are missing or mismatched.
+ */
+export function ensureLocalIdentity(userId, token) {
+  return enqueueKeySetup(userId, async () => {
+    const localIdentity = await getIdentityRecord(userId);
+    const serverStatus = await apiJson("/api/e2ee/keys/me", { token });
+
+    if (hasMatchingIdentity(localIdentity, serverStatus)) {
+      const updatedRecord = await syncMatchingLocalIdentity(
+        userId,
+        localIdentity,
+        serverStatus,
+        token,
+      );
+      return {
+        status: "ready",
+        identity: updatedRecord,
+        hasBackup: Boolean(serverStatus.hasBackup),
+      };
+    }
+
+    if (serverStatus.hasBackup) {
+      return {
+        status: "needs_login",
+        identity: null,
+        hasBackup: true,
+        serverFingerprint: serverStatus.bundle?.keyFingerprint || null,
+      };
+    }
+
+    const minSpkId = (Number(serverStatus.bundle?.signedPreKey?.keyId) || 0) + 1;
+    const created = await createFreshKeysAndPublish(userId, token, { minSpkId });
+    await rotateAllConversations(userId, token);
+    return { ...created, hasBackup: false };
+  });
+}
+
+async function saveEncryptedKeyBackup(userId, passphrase, identityRecord, token) {
+  if (!passphrase || typeof passphrase !== "string") return { success: false };
+  const encryptedBackup = await encryptKeyBackupBlob(passphrase, userId, identityRecord);
   await apiJson("/api/e2ee/keys/backup", {
     method: "PUT",
     token,
@@ -228,28 +329,140 @@ export async function createEncryptedKeyBackup(userId, passphrase, token) {
   return { success: true };
 }
 
+export async function createEncryptedKeyBackup(userId, passphrase, token) {
+  const localIdentity = await getIdentityRecord(userId);
+  if (!localIdentity) {
+    throw new Error("Initialize your local E2EE keys before creating a backup");
+  }
+  return saveEncryptedKeyBackup(userId, passphrase, localIdentity, token);
+}
+
+/**
+ * Automatically sets up E2EE keys silently right after login or signup using the
+ * account password:
+ * - If matching keys exist on this device: syncs them and refreshes the encrypted backup.
+ * - If no matching keys exist and a server backup exists: decrypts it locally,
+ *   publishes a fresh signed prekey + replaces OPKs, saves locally, refreshes the backup,
+ *   and rotates every conversation's key epoch.
+ * - If backup decryption fails due to wrong/old password, creates fresh keys + backup + rotates epochs.
+ * - Never creates fresh keys on a network error.
+ */
+export function setupKeysOnAuth({ userId, password, token }) {
+  return enqueueKeySetup(userId, async () => {
+    const localIdentity = await getIdentityRecord(userId);
+    const serverStatus = await apiJson("/api/e2ee/keys/me", { token });
+
+    if (hasMatchingIdentity(localIdentity, serverStatus)) {
+      const synced = await syncMatchingLocalIdentity(
+        userId,
+        localIdentity,
+        serverStatus,
+        token,
+      );
+      await saveEncryptedKeyBackup(userId, password, synced, token);
+      return { status: "ready", identity: synced, hasBackup: true };
+    }
+
+    const serverSpkId = Number(serverStatus.bundle?.signedPreKey?.keyId) || 0;
+
+    if (serverStatus.hasBackup) {
+      let backupRes;
+      try {
+        backupRes = await apiJson("/api/e2ee/keys/backup", { token });
+      } catch (err) {
+        if (err?.status !== 404) {
+          throw err;
+        }
+        backupRes = null;
+      }
+
+      if (backupRes?.backup) {
+        let restored = null;
+        let decryptFailed = false;
+        try {
+          restored = await decryptKeyBackupBlob(password, userId, backupRes.backup);
+          if (!restored?.identityDh?.secretKey || !restored?.identitySigning?.secretKey) {
+            decryptFailed = true;
+          }
+        } catch {
+          decryptFailed = true;
+        }
+
+        if (!decryptFailed && restored) {
+          const nextSpkId =
+            Math.max(Number(restored.activeSpkId) || 0, serverSpkId, 1) + 1;
+          const spkPair = generateX25519KeyPair();
+          const spkSignature = signSignedPreKey(
+            restored.identitySigning.secretKey,
+            nextSpkId,
+            spkPair.publicKey,
+          );
+          const opkStartId = Math.max(Number(restored.nextPreKeyId) || 1, 1);
+          const batch = createPreKeyBatch(opkStartId, INITIAL_OPK_BATCH);
+
+          const restoredRecord = {
+            userId: String(userId),
+            identityDh: restored.identityDh,
+            identitySigning: restored.identitySigning,
+            fingerprint: computeKeyFingerprint(
+              restored.identityDh.publicKey,
+              restored.identitySigning.publicKey,
+            ),
+            activeSpkId: nextSpkId,
+            signedPreKeys: [
+              ...(restored.signedPreKeys || []).slice(-4),
+              {
+                keyId: nextSpkId,
+                ...spkPair,
+                signature: spkSignature,
+                createdAt: Date.now(),
+              },
+            ],
+            oneTimePreKeys: batch.opksMap,
+            nextPreKeyId: batch.nextKeyId,
+          };
+
+          await apiJson("/api/e2ee/keys/bundle", {
+            method: "PUT",
+            token,
+            body: {
+              ...buildPublicBundlePayload(restoredRecord, batch.publicBatch),
+              replaceOpks: true,
+            },
+          });
+
+          await clearUserSessions(userId);
+          await saveIdentityRecord(restoredRecord);
+          await saveEncryptedKeyBackup(userId, password, restoredRecord, token);
+          await rotateAllConversations(userId, token);
+
+          return {
+            status: "ready",
+            restored: true,
+            identity: restoredRecord,
+            hasBackup: true,
+          };
+        }
+      }
+    }
+
+    const created = await createFreshKeysAndPublish(userId, token, {
+      minSpkId: serverSpkId + 1,
+    });
+    await saveEncryptedKeyBackup(userId, password, created.identity, token);
+    await rotateAllConversations(userId, token);
+
+    return {
+      status: "ready",
+      restored: false,
+      identity: created.identity,
+      hasBackup: true,
+    };
+  });
+}
+
 export async function restoreKeyBackupFromServer(userId, passphrase, token) {
-  const backupRes = await apiJson("/api/e2ee/keys/backup", { token });
-  if (!backupRes?.backup) {
-    throw new Error("No encrypted backup exists on server");
-  }
-
-  const restored = await decryptKeyBackupBlob(passphrase, userId, backupRes.backup);
-  if (!restored?.identityDh?.secretKey || !restored?.identitySigning?.secretKey) {
-    throw new Error("Decrypted key backup is malformed");
-  }
-
-  const normalized = {
-    ...restored,
-    userId: String(userId),
-    fingerprint: computeKeyFingerprint(
-      restored.identityDh.publicKey,
-      restored.identitySigning.publicKey,
-    ),
-  };
-
-  await saveIdentityRecord(normalized);
-  return ensureLocalIdentity(userId, token);
+  return setupKeysOnAuth({ userId, password: passphrase, token });
 }
 
 export async function checkAndSyncPeerTrust(userId, peerId, peerBundle) {
@@ -266,7 +479,7 @@ export async function checkAndSyncPeerTrust(userId, peerId, peerBundle) {
       spk.signature,
     )
   ) {
-    throw new Error("Peer signed prekey signature is invalid (possible MITM attack)");
+    throw new Error("Could not verify recipient identity");
   }
 
   const fingerprint = computeKeyFingerprint(
@@ -362,11 +575,7 @@ function trimSessions(sessionsById) {
   return Object.fromEntries(entries.slice(-MAX_SESSIONS_PER_CONV));
 }
 
-export function sendEncryptedMessage(params) {
-  return enqueueConversationTask(params.conversationId, () => sendEncryptedMessageInternal(params));
-}
-
-async function sendEncryptedMessageInternal({
+async function sendEncryptedMessageCore({
   userId,
   peerId,
   conversationId,
@@ -374,11 +583,19 @@ async function sendEncryptedMessageInternal({
   plaintext,
   token,
   emitOverSocket,
+  existingClientMessageId = null,
+  existingCreatedAt = null,
 }) {
   const localIdentity = await getIdentityRecord(userId);
   if (!localIdentity) {
-    throw new Error("Local E2EE keys are not unlocked");
+    throw new Error("Please log in again to send messages");
   }
+
+  const clientMessageId =
+    existingClientMessageId ||
+    globalThis.crypto?.randomUUID?.() ||
+    `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const createdAt = existingCreatedAt || new Date().toISOString();
 
   let convState = (await getConversationState(userId, conversationId)) || {
     peerId: String(peerId),
@@ -393,24 +610,50 @@ async function sendEncryptedMessageInternal({
       : null;
 
   if (!activeSession || activeSession.keyEpoch !== keyEpoch) {
-    const peerBundle = await apiJson(`/api/e2ee/keys/bundle/${peerId}?consume=true`, { token });
+    let peerBundle;
+    try {
+      peerBundle = await apiJson(`/api/e2ee/keys/bundle/${peerId}?consume=true`, { token });
+    } catch (err) {
+      if (err?.status === 404) {
+        if (!existingClientMessageId) {
+          await savePendingOutgoingEncrypted({
+            userId,
+            conversationId,
+            peerId,
+            clientMessageId,
+            plaintext,
+            createdAt,
+          });
+        }
+        return {
+          _id: clientMessageId,
+          clientMessageId,
+          senderId: String(userId),
+          recipientId: String(peerId),
+          text: plaintext,
+          createdAt,
+          keyEpoch: keyEpoch || 1,
+          pending: true,
+          decryptionStatus: "pending",
+        };
+      }
+      throw err;
+    }
+
     await checkAndSyncPeerTrust(userId, peerId, peerBundle);
     const { sessionState } = initiateX3dhSession({
       myIdentityBundle: localIdentity,
       peerPublicBundle: peerBundle,
-      keyEpoch,
+      keyEpoch: keyEpoch || 1,
     });
     activeSession = sessionState;
-    convState.keyEpoch = keyEpoch;
+    convState.keyEpoch = keyEpoch || 1;
     convState.activeSendSessionId = sessionState.sessionId;
     convState.sessionsById = trimSessions({
       ...(convState.sessionsById || {}),
       [sessionState.sessionId]: sessionState,
     });
   }
-
-  const clientMessageId =
-    globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
   const { nextState, envelope } = await ratchetEncrypt({
     sessionState: activeSession,
@@ -420,25 +663,6 @@ async function sendEncryptedMessageInternal({
     recipientId: String(peerId),
     senderKeyFingerprint: localIdentity.fingerprint,
     clientMessageId,
-  });
-
-  convState.sessionsById[nextState.sessionId] = nextState;
-  await saveConversationState(userId, conversationId, convState);
-
-  const createdAt = new Date().toISOString();
-  await cacheDecryptedMessage({
-    userId,
-    conversationId,
-    clientMessageId,
-    record: {
-      clientMessageId,
-      senderId: String(userId),
-      recipientId: String(peerId),
-      text: plaintext,
-      createdAt,
-      keyEpoch: envelope.keyEpoch,
-      decryptionStatus: "ok",
-    },
   });
 
   let savedEnvelope = null;
@@ -454,6 +678,29 @@ async function sendEncryptedMessageInternal({
     savedEnvelope = restRes.message;
   }
 
+  // Persist ratchet state, cache sent copy, and drop pending record ONLY after server acceptance
+  convState.sessionsById[nextState.sessionId] = nextState;
+  await saveConversationState(userId, conversationId, convState);
+
+  await cacheDecryptedMessage({
+    userId,
+    conversationId,
+    clientMessageId,
+    record: {
+      clientMessageId,
+      senderId: String(userId),
+      recipientId: String(peerId),
+      text: plaintext,
+      createdAt: savedEnvelope?.createdAt || createdAt,
+      keyEpoch: envelope.keyEpoch,
+      decryptionStatus: "ok",
+    },
+  });
+
+  if (existingClientMessageId) {
+    await removePendingOutgoing({ userId, conversationId, clientMessageId });
+  }
+
   return {
     _id: savedEnvelope?._id || clientMessageId,
     clientMessageId,
@@ -466,8 +713,77 @@ async function sendEncryptedMessageInternal({
     keyEpoch: envelope.keyEpoch,
     bondScore: savedEnvelope?.bondScore,
     messageCount: savedEnvelope?.messageCount,
+    pending: false,
     decryptionStatus: "ok",
   };
+}
+
+export function sendEncryptedMessage(params) {
+  return enqueueConversationTask(params.conversationId, () => sendEncryptedMessageCore(params));
+}
+
+export async function getPendingMessagesForConversation(userId, conversationId) {
+  const list = await getPendingOutgoingList(userId, conversationId);
+  return list.map((item) => ({
+    _id: item.clientMessageId,
+    clientMessageId: item.clientMessageId,
+    senderId: String(userId),
+    recipientId: String(item.peerId),
+    text: item.plaintext,
+    createdAt: item.createdAt,
+    pending: true,
+    decryptionStatus: "pending",
+  }));
+}
+
+export function flushPendingMessages({
+  userId,
+  peerId,
+  conversationId,
+  keyEpoch,
+  token,
+  emitOverSocket,
+}) {
+  return enqueueConversationTask(conversationId, async () => {
+    const pendingList = await getPendingOutgoingList(userId, conversationId);
+    if (pendingList.length === 0) return [];
+
+    const localIdentity = await getIdentityRecord(userId);
+    if (!localIdentity) return [];
+
+    try {
+      const check = await apiJson(`/api/e2ee/keys/bundle/${peerId}`, { token });
+      if (!check?.hasBundle) return [];
+    } catch {
+      return [];
+    }
+
+    const flushed = [];
+    for (const item of pendingList) {
+      try {
+        const sent = await sendEncryptedMessageCore({
+          userId,
+          peerId,
+          conversationId,
+          keyEpoch,
+          plaintext: item.plaintext,
+          token,
+          emitOverSocket,
+          existingClientMessageId: item.clientMessageId,
+          existingCreatedAt: item.createdAt,
+        });
+        if (!sent.pending) {
+          flushed.push(sent);
+        } else {
+          break;
+        }
+      } catch {
+        break;
+      }
+    }
+
+    return flushed;
+  });
 }
 
 export function processEncryptedEnvelopes(params) {
@@ -515,7 +831,7 @@ async function processEncryptedEnvelopesInternal({
         clientMessageId: env.clientMessageId,
         senderId: env.senderId,
         recipientId: env.recipientId,
-        text: "Encrypted message sent from another device session.",
+        text: "This earlier message isn’t available on this device.",
         createdAt: env.createdAt,
         deliveredAt: env.deliveredAt || null,
         readAt: env.readAt || null,
@@ -531,7 +847,7 @@ async function processEncryptedEnvelopesInternal({
         clientMessageId: env.clientMessageId,
         senderId: env.senderId,
         recipientId: env.recipientId,
-        text: "Unlock your E2EE keys to decrypt this message.",
+        text: "Please log in again to read this message.",
         createdAt: env.createdAt,
         keyEpoch: env.keyEpoch,
         decryptionStatus: "locked",
@@ -543,7 +859,7 @@ async function processEncryptedEnvelopesInternal({
       let session = convState.sessionsById?.[env.sessionId];
       if (!session) {
         if (!env.x3dhHeader) {
-          throw new Error("Missing X3DH key-agreement header for this message session");
+          throw new Error("unavailable");
         }
 
         const peerBundle = await apiJson(`/api/e2ee/keys/bundle/${peerId}`, { token }).catch(
@@ -552,7 +868,7 @@ async function processEncryptedEnvelopesInternal({
         if (peerBundle?.hasBundle) {
           await checkAndSyncPeerTrust(userId, peerId, peerBundle);
           if (peerBundle.identityDhKey !== env.x3dhHeader.senderIdentityDhKey) {
-            throw new Error("Sender identity key does not match bonded peer bundle");
+            throw new Error("unavailable");
           }
         }
 
@@ -627,13 +943,13 @@ async function processEncryptedEnvelopesInternal({
         deliveredAt: env.deliveredAt || null,
         readAt: env.readAt || null,
       });
-    } catch (decryptError) {
+    } catch {
       output.push({
         _id: env._id,
         clientMessageId: env.clientMessageId,
         senderId: env.senderId,
         recipientId: env.recipientId,
-        text: decryptError?.message || "Could not decrypt message",
+        text: "This message couldn’t be loaded on this device.",
         createdAt: env.createdAt,
         keyEpoch: env.keyEpoch,
         decryptionStatus: "error",
@@ -652,25 +968,20 @@ async function processEncryptedEnvelopesInternal({
 }
 
 export function rotateConversationKey(params) {
-  return enqueueConversationTask(params.conversationId, async () => {
-    const { userId, peerId, conversationId, token } = params;
-    const res = await apiJson(`/api/direct-chat/conversations/${conversationId}/rotate`, {
-      method: "POST",
-      token,
-    });
+  return enqueueConversationTask(params.conversationId, () =>
+    rotateConversationKeyInternal(params),
+  );
+}
 
-    const existing = (await getConversationState(userId, conversationId)) || {
-      peerId: String(peerId),
-      sessionsById: {},
-    };
-
+export async function clearConversationSendSession(userId, conversationId, keyEpoch) {
+  return enqueueConversationTask(conversationId, async () => {
+    const existing = await getConversationState(userId, conversationId);
+    if (!existing) return;
     await saveConversationState(userId, conversationId, {
       ...existing,
-      keyEpoch: res.keyEpoch,
+      keyEpoch: keyEpoch || existing.keyEpoch,
       activeSendSessionId: null,
     });
-
-    return res;
   });
 }
 

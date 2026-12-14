@@ -84,7 +84,13 @@ const Nav = () => {
   useEffect(() => {
     const token = localStorage.getItem("token");
     if (!userId || !token) return;
-    ensureLocalIdentity(userId, token).catch(() => {});
+    ensureLocalIdentity(userId, token)
+      .then((res) => {
+        if (res?.status === "needs_login") {
+          window.dispatchEvent(new Event("sve-e2ee-needs-login"));
+        }
+      })
+      .catch(() => {});
   }, [userId]);
 
   useEffect(() => {

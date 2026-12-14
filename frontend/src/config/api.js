@@ -1,5 +1,12 @@
+const viteApiUrl =
+  typeof import.meta !== "undefined" && import.meta.env
+    ? import.meta.env.VITE_API_URL
+    : undefined;
+
 export const API_BASE_URL =
-  import.meta.env.VITE_API_URL || "https://s-ve.onrender.com";
+  viteApiUrl ||
+  globalThis.__SVE_API_BASE_URL__ ||
+  "https://s-ve.onrender.com";
 
 export const parseJsonSafe = async (response) => {
   const text = await response.text();

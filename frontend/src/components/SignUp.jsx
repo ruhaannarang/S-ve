@@ -5,6 +5,7 @@ import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api"
 import Brand from "./Brand";
 import HeroBlob from "./HeroBlob";
 import PasswordInput from "./PasswordInput";
+import { setupKeysOnAuth } from "../crypto/e2eeManager";
 
 const SignUp = () => {
   const [error, setError] = useState("");
@@ -34,6 +35,15 @@ const SignUp = () => {
         const profile = await parseJsonSafe(profileResponse);
         if (!profileResponse.ok || !profile?.user) {
           throw new Error("Your account was created, but we couldn’t load your profile. Please try logging in.");
+        }
+        try {
+          await setupKeysOnAuth({
+            userId: profile.user._id,
+            password: credentials.password,
+            token: data.authtoken,
+          });
+        } catch {
+          // Network errors must not create fresh keys or block signup
         }
         setUser(profile);
         navigate("/feed");
