@@ -17,11 +17,10 @@ const mongoose = require("mongoose");
 const Chat = require("./models/Chat");
 const fetchuser = require("./middleware/fetchuser");
 const enrichPostsWithProfilePics = require("./utils/enrichPosts");
+const setupDirectChatSocket = require("./socket/directChatSocket");
 
 const app = express();
 dotenv.config();
-
-connectDB();
 
 const allowedProductionOrigins = new Set([
   "https://s-ve-frontend.onrender.com",
@@ -56,6 +55,8 @@ app.get("/ping", (req, res) => {
 app.use("/api/auth", require("./routes/auth"));
 app.use("/api/users", require("./routes/users"));
 app.use("/api/notifications", require("./routes/notifications"));
+app.use("/api/e2ee/keys", require("./routes/e2eeKeys"));
+app.use("/api/direct-chat", require("./routes/directChat"));
 app.use("/posts", require("./routes/posts"));
 
 /* ---------------- HTTP SERVER ---------------- */
@@ -67,6 +68,9 @@ const onlineUsers = new Set();
 const io = new Server(server, {
   cors: corsOptions,
 });
+const directIo = setupDirectChatSocket(io);
+app.set("io", io);
+app.set("directIo", directIo);
 
 io.on("connection", (socket) => {
   console.log("User connected:", socket.id);
@@ -260,6 +264,11 @@ if (fs.existsSync(distIndex)) {
 }
 
 const port = process.env.PORT || 3000;
-server.listen(port, () => {
-  console.log(`Example app listening on port ${port}`);
-});
+if (require.main === module) {
+  connectDB();
+  server.listen(port, () => {
+    console.log(`Example app listening on port ${port}`);
+  });
+}
+
+module.exports = { app, server, io, directIo, connectDB };

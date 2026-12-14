@@ -5,6 +5,7 @@ const Posts = require("../models/Posts");
 const Notification = require("../models/Notification");
 const fetchuser = require("../middleware/fetchuser");
 const enrichPostsWithProfilePics = require("../utils/enrichPosts");
+const { getBondScoresForUser } = require("../services/directChatService");
 
 const router = express.Router();
 
@@ -18,13 +19,15 @@ const getBondStatus = (viewer, targetId) => {
   return "none";
 };
 
-const toPublicSummary = (user, viewer = null) => ({
+const toPublicSummary = (user, viewer = null, pairScore = null) => ({
   _id: user._id,
   username: user.username,
   bio: user.bio || "",
   profilePic: user.profilePic || "",
   bondsCount: Array.isArray(user.bonds) ? user.bonds.length : 0,
   bondStatus: viewer ? getBondStatus(viewer, user._id) : undefined,
+  bondScore: pairScore ? pairScore.bondScore : undefined,
+  messageCount: pairScore ? pairScore.messageCount : undefined,
 });
 
 // List all community users, incoming bond requests, and accepted bonds
@@ -39,10 +42,13 @@ router.get("/", fetchuser, async (req, res) => {
       return res.status(404).json({ error: "User not found" });
     }
 
+    const bondIds = (currentUser.bonds || []).map((id) => id.toString());
+    const bondScores = await getBondScoresForUser(req.user.id, bondIds);
+
     const userMap = new Map(allUsers.map((u) => [u._id.toString(), u]));
     const users = allUsers
       .filter((u) => u._id.toString() !== req.user.id)
-      .map((u) => toPublicSummary(u, currentUser));
+      .map((u) => toPublicSummary(u, currentUser, bondScores.get(u._id.toString())));
 
     const incomingRequests = (currentUser.bondRequests || [])
       .map((id) => userMap.get(id.toString()))
@@ -52,7 +58,7 @@ router.get("/", fetchuser, async (req, res) => {
     const bonds = (currentUser.bonds || [])
       .map((id) => userMap.get(id.toString()))
       .filter(Boolean)
-      .map((u) => toPublicSummary(u, currentUser));
+      .map((u) => toPublicSummary(u, currentUser, bondScores.get(u._id.toString())));
 
     return res.json({ users, incomingRequests, bonds });
   } catch (error) {
@@ -294,6 +300,13 @@ router.get("/profile/:username", async (req, res) => {
         }))
       : [];
 
+    const bondStatus = getBondStatus(viewer, profileUser._id);
+    let pairBondScore = null;
+    if (viewerId && bondStatus === "bonded") {
+      const scoreMap = await getBondScoresForUser(viewerId, [profileUser._id.toString()]);
+      pairBondScore = scoreMap.get(profileUser._id.toString()) || { bondScore: 0, messageCount: 0 };
+    }
+
     return res.json({
       user: {
         _id: profileUser._id,
@@ -305,7 +318,9 @@ router.get("/profile/:username", async (req, res) => {
         bonds: bondsList,
       },
       posts,
-      bondStatus: getBondStatus(viewer, profileUser._id),
+      bondStatus,
+      bondScore: pairBondScore ? pairBondScore.bondScore : undefined,
+      messageCount: pairBondScore ? pairBondScore.messageCount : undefined,
     });
   } catch (error) {
     console.error("Fetch profile error:", error);

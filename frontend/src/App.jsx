@@ -10,6 +10,7 @@ import AiChat from "./components/AiChat";
 import Bonds from "./components/Bonds";
 import Profile from "./components/Profile";
 import Notifications from "./components/Notifications";
+import Messages from "./components/Messages";
 import BondingCelebration from "./components/BondingCelebration";
 
 function App() {
@@ -22,6 +23,8 @@ function App() {
     { path: "/addpost", element: <AddPost /> },
     { path: "/chat", element: <AiChat /> },
     { path: "/message", element: <Message /> },
+    { path: "/messages", element: <Messages /> },
+    { path: "/messages/:peerId", element: <Messages /> },
     { path: "/bonds", element: <Bonds /> },
     { path: "/profile", element: <Profile /> },
     { path: "/profile/:username", element: <Profile /> },

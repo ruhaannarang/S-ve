@@ -14,6 +14,7 @@
 ## Features
 
 - **User Authentication**: Sign up and log in with `bcryptjs` password hashing, JWT authentication (`auth-token` header), and mobile-friendly password visibility toggles.
+- **Bonded Personal E2EE Chat & Pair Bond Score**: End-to-end encrypted 1-to-1 messaging strictly between mutually bonded users at `/messages` using X25519 + Ed25519 X3DH + Double Ratchet (`HKDF-SHA-256` & `AES-256-GCM`), authenticated `/direct` Socket.IO rooms, IndexedDB private key storage, optional passphrase-encrypted zero-knowledge key backup, key rotation, 60-digit safety-number MITM verification, and unique per-pair **Bond Scores** (`BondScoreBadge`) that grow as two bonded people talk.
 - **Community Feed & Image Sharing**: Opens on the full community feed with an **All community / Bonds** filter, quick-share bar, Cloudinary photo uploads, and post deletion for authors.
 - **6 Custom Reactions & Comments**: React to posts with 6 custom-designed SVG reactions (**Love**, **Haha**, **Amazed**, **Shocked**, **Care**, **Celebrate**), view reaction breakdowns, and post or delete comments.
 - **Mutual Bonds & Celebration**: Browse community members on `/bonds`, filter by **My bonds / All users / Requests**, send, cancel, accept, decline, or remove bond requests (mutual only after acceptance), with a flying-hearts celebration animation when a bond is accepted.
@@ -47,16 +48,28 @@ S+ve/
 │   │   └── fetchuser.js              # JWT auth & optional user helper (`auth-token`)
 │   ├── models/
 │   │   ├── Chat.js                   # AI chat session schema
+│   │   ├── DirectConversation.js     # Bonded 1-to-1 E2EE conversation metadata
+│   │   ├── EncryptedMessage.js       # Ciphertext/IV/ratchet-header message schema
 │   │   ├── Message.js                # AI chat message schema
 │   │   ├── Notification.js           # User notification schema
 │   │   ├── Posts.js                  # Feed post schema (6-type likes & comments)
+│   │   ├── UserKeyBundle.js          # Public E2EE identity/prekey bundle & encrypted backup
 │   │   └── user.js                   # User account schema (bio, profilePic, bonds)
 │   ├── routes/
 │   │   ├── auth.js                   # `/api/auth` endpoints (`createuser`, `login`, `getuser`)
+│   │   ├── directChat.js             # `/api/direct-chat` bonded E2EE conversation endpoints
+│   │   ├── e2eeKeys.js               # `/api/e2ee/keys` public key bundle & backup endpoints
 │   │   ├── notifications.js          # `/api/notifications` endpoints
 │   │   ├── posts.js                  # `/posts` endpoints (react, comment, delete)
 │   │   └── users.js                  # `/api/users` endpoints (bonds, profile, bio, picture)
+│   ├── services/
+│   │   └── directChatService.js      # Shared bonded access checks & ciphertext persistence
+│   ├── socket/
+│   │   └── directChatSocket.js       # JWT-authenticated `/direct` Socket.IO namespace
+│   ├── tests/
+│   │   └── e2ee.test.mjs             # E2EE crypto, auth, anti-leak & Socket.IO tests
 │   ├── utils/
+│   │   ├── e2eeValidation.js         # Zero-plaintext guards, Ed25519 SPK verifier & bond checks
 │   │   └── enrichPosts.js            # Attaches current author/commenter profile pictures
 │   ├── db.js                         # MongoDB connection setup
 │   ├── index.js                      # Express app, Socket.IO server, feed & AI chat routes
@@ -72,6 +85,7 @@ S+ve/
     │   │   ├── AiChat.jsx            # Streaming AI chat UI (`S+ AI`)
     │   │   ├── Avatar.jsx            # Profile photo / initial fallback component
     │   │   ├── BondingCelebration.jsx # Flying-hearts celebration overlay on bond accept
+    │   │   ├── BondScoreBadge.jsx    # Custom SVG Bond Score emblem, score & tier pill
     │   │   ├── Bonds.jsx             # Community users & bond request management
     │   │   ├── Brand.jsx             # `S+ve | Social Positive` navbar lockup
     │   │   ├── Feed.jsx              # All-community & bonds-filtered posts feed
@@ -79,6 +93,7 @@ S+ve/
     │   │   ├── Home.jsx              # Landing page
     │   │   ├── Login.jsx             # Login form
     │   │   ├── Message.jsx           # Real-time public chat room (Socket.IO)
+    │   │   ├── Messages.jsx          # Bonded 1-to-1 E2EE private chat inbox
     │   │   ├── Nav.jsx               # Top navigation & notification bell dropdown
     │   │   ├── Notifications.jsx     # Full notifications view
     │   │   ├── PasswordInput.jsx     # Password input with show/hide toggle
@@ -90,6 +105,11 @@ S+ve/
     │   │   └── api.js                # `API_BASE_URL` & safe JSON response helpers
     │   ├── context/
     │   │   └── AuthContext.jsx       # Global auth state (`localStorage` token)
+    │   ├── crypto/
+    │   │   ├── e2eeManager.js        # Session coordinator, safety numbers & backup sync
+    │   │   ├── keyStore.js           # User-scoped IndexedDB keystore & wrapped local cache
+    │   │   ├── primitives.js         # X25519, Ed25519, HKDF-SHA-256, AES-256-GCM, PBKDF2
+    │   │   └── ratchet.js            # X3DH + Double Ratchet session state machine
     │   ├── utils/
     │   │   ├── celebration.js        # Bond celebration event trigger
     │   │   ├── cloudinary.js         # Shared Cloudinary upload helper
@@ -218,13 +238,17 @@ Available frontend scripts in `frontend/package.json`:
 | `POST` | `/api/notifications/:id/read` | `auth-token` | Mark a single notification as read |
 | `POST` | `/new-chat` | No | Create a new AI chat session (`userId`) |
 | `POST` | `/chat` | No | Stream an AI response for `chatId` & `messages`, persisting history in MongoDB |
+| `GET`/`PUT` | `/api/e2ee/keys/me`, `/bundle` | `auth-token` | Fetch or publish/rotate public X25519/Ed25519 identity & prekey bundle |
+| `POST`/`GET` | `/api/e2ee/keys/opks`, `/bundle/:peerId` | `auth-token` | Replenish OPKs or fetch a mutually bonded peer's verified public bundle |
+| `GET`/`PUT`/`DELETE` | `/api/e2ee/keys/backup` | `auth-token` | Store or fetch zero-knowledge passphrase-encrypted key backup blob |
+| `GET`/`POST` | `/api/direct-chat/conversations`, `/conversations/:peerId` | `auth-token` | List or open E2EE conversations (mutually bonded users only) |
+| `GET`/`POST` | `/api/direct-chat/conversations/:id/messages` | `auth-token` | Fetch or send encrypted message envelopes (`ciphertext`, `iv`, ratchet headers only) |
+| `POST` | `/api/direct-chat/conversations/:id/rotate`, `/read` | `auth-token` | Rotate conversation key epoch or mark encrypted messages read |
 
 ### Socket.IO Events
 
-- `user-joined` — Registers a user as online, notifies connected clients, and updates `online-users`.
-- `send-message` / `receive-message` — Broadcasts public chat messages between connected users.
-- `online-users` — Emits the current list of online usernames.
-- `user-left` — Emits when a connected user disconnects.
+- Public `/` namespace: `user-joined`, `send-message` / `receive-message`, `online-users`, `user-left` — Broadcasts public chat messages between connected users.
+- Private `/direct` namespace (JWT required in `auth.token`): `direct:send`, `direct:message`, `direct:typing`, `direct:read`, `direct:key-rotated`, `e2ee:key-updated` — Delivers ciphertext envelopes strictly between mutually bonded participants.
 
 ### Frontend Routes
 
@@ -240,3 +264,4 @@ Available frontend scripts in `frontend/package.json`:
 | `/notifications` | `Notifications` | Full notifications history & unread filter |
 | `/chat` | `AiChat` | Streaming `S+ AI` chatbot interface |
 | `/message` | `Message` | Real-time public chat room |
+| `/messages` and `/messages/:peerId` | `Messages` | Bonded 1-to-1 end-to-end encrypted personal chat |

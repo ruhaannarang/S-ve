@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import Nav from "./Nav";
 import PostCard from "./PostCard";
 import Avatar from "./Avatar";
+import BondScoreBadge from "./BondScoreBadge";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
 import { uploadImageToCloudinary } from "../utils/cloudinary";
@@ -21,6 +22,7 @@ const Profile = () => {
   const [profile, setProfile] = useState(null);
   const [posts, setPosts] = useState([]);
   const [bondStatus, setBondStatus] = useState("none");
+  const [pairBondScore, setPairBondScore] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -53,6 +55,7 @@ const Profile = () => {
       setProfile(data.user);
       setPosts(Array.isArray(data.posts) ? data.posts : []);
       setBondStatus(data.bondStatus || "none");
+      setPairBondScore(typeof data.bondScore === "number" ? data.bondScore : null);
       setBioDraft(data.user?.bio || "");
     } catch (fetchError) {
       setError(fetchError.message || "Could not load this profile.");
@@ -366,14 +369,19 @@ const Profile = () => {
                         </button>
                       )}
                       {bondStatus === "bonded" && (
-                        <button
-                          type="button"
-                          className="bond-btn ghost"
-                          onClick={() => handleBondAction("remove")}
-                          disabled={bondBusy}
-                        >
-                          Bonded ✓
-                        </button>
+                        <>
+                          <Link to={`/messages/${profile._id}`} className="bond-btn primary bond-msg-link">
+                            Message
+                          </Link>
+                          <button
+                            type="button"
+                            className="bond-btn ghost"
+                            onClick={() => handleBondAction("remove")}
+                            disabled={bondBusy}
+                          >
+                            Bonded ✓
+                          </button>
+                        </>
                       )}
                     </>
                   ) : null}
@@ -389,6 +397,11 @@ const Profile = () => {
                   <strong>{posts.length}</strong>
                   <span>{posts.length === 1 ? "Post" : "Posts"}</span>
                 </div>
+                {bondStatus === "bonded" && pairBondScore !== null && (
+                  <div className="profile-stat">
+                    <BondScoreBadge score={pairBondScore} showLabel showTier size={18} />
+                  </div>
+                )}
               </div>
 
               {Array.isArray(profile.bonds) && profile.bonds.length > 0 && (

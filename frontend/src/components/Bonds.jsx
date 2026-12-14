@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import Nav from "./Nav";
 import Avatar from "./Avatar";
+import BondScoreBadge from "./BondScoreBadge";
 import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL, getFriendlyApiError, parseJsonSafe } from "../config/api";
 import { triggerBondCelebration } from "../utils/celebration";
@@ -275,9 +276,19 @@ const Bonds = () => {
                             <strong>{member.username}</strong>
                           </Link>
                           <p>{member.bio || "Part of the S+ve community"}</p>
-                          <span className="bond-count-label">
-                            {member.bondsCount} {member.bondsCount === 1 ? "bond" : "bonds"}
-                          </span>
+                          <div className="bond-meta-badges">
+                            <span className="bond-count-label">
+                              {member.bondsCount} {member.bondsCount === 1 ? "bond" : "bonds"}
+                            </span>
+                            {status === "bonded" && (
+                              <BondScoreBadge
+                                score={member.bondScore || 0}
+                                showLabel
+                                compact
+                                size={15}
+                              />
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -327,7 +338,9 @@ const Bonds = () => {
                         )}
                         {status === "bonded" && (
                           <>
-                            <span className="bond-status-pill bonded">Bonded ✓</span>
+                            <Link to={`/messages/${member._id}`} className="bond-btn primary bond-msg-link">
+                              Message
+                            </Link>
                             <button
                               type="button"
                               className="bond-btn ghost"

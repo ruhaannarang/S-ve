@@ -4,6 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { API_BASE_URL, parseJsonSafe } from "../config/api";
 import { formatTimeAgo, getNotificationDetails } from "../utils/notifications";
 import { triggerBondCelebration } from "../utils/celebration";
+import { ensureLocalIdentity } from "../crypto/e2eeManager";
 import Brand from "./Brand";
 import ReactionIcon from "./ReactionIcon";
 import Avatar from "./Avatar";
@@ -17,6 +18,7 @@ const Nav = () => {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadDirectCount, setUnreadDirectCount] = useState(0);
 
   const userId = user?.user?._id;
 
@@ -62,17 +64,50 @@ const Nav = () => {
     }
   }, [userId]);
 
+  const fetchUnreadDirectCount = useCallback(async () => {
+    const token = localStorage.getItem("token");
+    if (!token || !userId) return;
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/direct-chat/unread-count`, {
+        headers: { "auth-token": token },
+      });
+      if (!response.ok) return;
+      const data = await parseJsonSafe(response);
+      if (typeof data?.unreadCount === "number") {
+        setUnreadDirectCount(data.unreadCount);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!userId || !token) return;
+    ensureLocalIdentity(userId, token).catch(() => {});
+  }, [userId]);
+
   useEffect(() => {
     if (!userId) return undefined;
-    const timeoutId = setTimeout(fetchNotifications, 0);
-    const intervalId = setInterval(fetchNotifications, 30000);
+    const timeoutId = setTimeout(() => {
+      fetchNotifications();
+      fetchUnreadDirectCount();
+    }, 0);
+    const intervalId = setInterval(() => {
+      fetchNotifications();
+      fetchUnreadDirectCount();
+    }, 30000);
     window.addEventListener("focus", fetchNotifications);
+    window.addEventListener("focus", fetchUnreadDirectCount);
+    window.addEventListener("sve-direct-unread-refresh", fetchUnreadDirectCount);
     return () => {
       clearTimeout(timeoutId);
       clearInterval(intervalId);
       window.removeEventListener("focus", fetchNotifications);
+      window.removeEventListener("focus", fetchUnreadDirectCount);
+      window.removeEventListener("sve-direct-unread-refresh", fetchUnreadDirectCount);
     };
-  }, [userId, location.pathname, fetchNotifications]);
+  }, [userId, location.pathname, fetchNotifications, fetchUnreadDirectCount]);
 
   useEffect(() => {
     if (!notifOpen) return undefined;
@@ -165,6 +200,7 @@ const Nav = () => {
   const links = [
     ["/feed", "Feed"],
     ["/bonds", "Bonds"],
+    ["/messages", "Messages"],
     ["/message", "Public chat"],
     ["/chat", "S+ AI"],
     ["/profile", "Profile"],
@@ -175,10 +211,15 @@ const Nav = () => {
     navigate("/");
   };
 
-  const isActive = (path) =>
-    path === "/profile"
-      ? location.pathname === "/profile" || location.pathname.startsWith("/profile/")
-      : location.pathname === path;
+  const isActive = (path) => {
+    if (path === "/profile") {
+      return location.pathname === "/profile" || location.pathname.startsWith("/profile/");
+    }
+    if (path === "/messages") {
+      return location.pathname === "/messages" || location.pathname.startsWith("/messages/");
+    }
+    return location.pathname === path;
+  };
 
   return (
     <div className="app-nav-wrap">
@@ -191,6 +232,11 @@ const Nav = () => {
               {path === "/bonds" && pendingBondCount > 0 && (
                 <span className="nav-badge" aria-label={`${pendingBondCount} pending bond requests`}>
                   {pendingBondCount}
+                </span>
+              )}
+              {path === "/messages" && unreadDirectCount > 0 && (
+                <span className="nav-badge" aria-label={`${unreadDirectCount} unread private messages`}>
+                  {unreadDirectCount > 9 ? "9+" : unreadDirectCount}
                 </span>
               )}
             </Link>
