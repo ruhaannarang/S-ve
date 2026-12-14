@@ -16,7 +16,7 @@ const Bonds = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [tab, setTab] = useState("all");
+  const [tab, setTab] = useState("bonded");
   const [busyId, setBusyId] = useState("");
 
   const fetchBondsData = useCallback(async () => {
@@ -193,20 +193,20 @@ const Bonds = () => {
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={tab === "all"}
-                  className={`bonds-tab${tab === "all" ? " active" : ""}`}
-                  onClick={() => setTab("all")}
-                >
-                  All users ({users.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
                   aria-selected={tab === "bonded"}
                   className={`bonds-tab${tab === "bonded" ? " active" : ""}`}
                   onClick={() => setTab("bonded")}
                 >
                   My bonds ({bonds.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "all"}
+                  className={`bonds-tab${tab === "all" ? " active" : ""}`}
+                  onClick={() => setTab("all")}
+                >
+                  All users ({users.length})
                 </button>
                 <button
                   type="button"
@@ -240,16 +240,23 @@ const Bonds = () => {
               <div className="feed-state">
                 <strong>
                   {tab === "bonded"
-                    ? "No bonds yet"
+                    ? query
+                      ? "No matching bonds found"
+                      : "No bonds yet"
                     : tab === "requests"
                       ? "No incoming bond requests"
                       : "No matching users found"}
                 </strong>
                 <p>
-                  {tab === "bonded"
+                  {tab === "bonded" && !query
                     ? "Send a bond request from the All users tab—once they accept, they’ll show up here."
                     : "Try clearing your search or check back soon."}
                 </p>
+                {tab === "bonded" && !query && (
+                  <button type="button" className="button-primary" onClick={() => setTab("all")}>
+                    Browse all users
+                  </button>
+                )}
               </div>
             ) : (
               <div className="bonds-grid">

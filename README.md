@@ -14,9 +14,9 @@
 ## Features
 
 - **User Authentication**: Sign up and log in with `bcryptjs` password hashing, JWT authentication (`auth-token` header), and mobile-friendly password visibility toggles.
-- **Bonds-First Feed & Image Sharing**: Opens on posts from users you're bonded with (plus your own) with a **Bonds / All community** switcher, quick-share bar, Cloudinary photo uploads, and post deletion for authors.
+- **Community Feed & Image Sharing**: Opens on the full community feed with an **All community / Bonds** filter, quick-share bar, Cloudinary photo uploads, and post deletion for authors.
 - **6 Custom Reactions & Comments**: React to posts with 6 custom-designed SVG reactions (**Love**, **Haha**, **Amazed**, **Shocked**, **Care**, **Celebrate**), view reaction breakdowns, and post or delete comments.
-- **Mutual Bonds & Celebration**: Browse community members on `/bonds`, filter by **All users / My bonds / Requests**, send, cancel, accept, decline, or remove bond requests (mutual only after acceptance), with a flying-hearts celebration animation when a bond is accepted.
+- **Mutual Bonds & Celebration**: Browse community members on `/bonds`, filter by **My bonds / All users / Requests**, send, cancel, accept, decline, or remove bond requests (mutual only after acceptance), with a flying-hearts celebration animation when a bond is accepted.
 - **User Profiles & Avatars**: Dedicated `/profile` and `/profile/:username` pages with custom Cloudinary profile pictures, editable bio (up to 300 characters), bonds count, bonded friends list, and user posts.
 - **Notifications**: Navbar notification bell dropdown with unread counts and a `/notifications` page tracking post reactions (with the exact reaction chosen), comments, bond requests, and accepted bonds.
 - **Real-Time Public Chat**: Live multi-user chat room powered by Socket.IO with online user tracking, join/leave system notifications, and instant messaging.
@@ -74,7 +74,7 @@ S+ve/
     │   │   ├── BondingCelebration.jsx # Flying-hearts celebration overlay on bond accept
     │   │   ├── Bonds.jsx             # Community users & bond request management
     │   │   ├── Brand.jsx             # `S+ve | Social Positive` navbar lockup
-    │   │   ├── Feed.jsx              # Bonds-first & all-community posts feed
+    │   │   ├── Feed.jsx              # All-community & bonds-filtered posts feed
     │   │   ├── HeroBlob.jsx          # Reusable illustrated organic blob
     │   │   ├── Home.jsx              # Landing page
     │   │   ├── Login.jsx             # Login form
@@ -233,7 +233,7 @@ Available frontend scripts in `frontend/package.json`:
 | `/` and `/home` | `Home` | Landing page (redirects authenticated users to `/feed`) |
 | `/signup` | `SignUp` | User registration page |
 | `/login` | `Login` | User login page |
-| `/feed` | `Feed` | Bonds-first & all-community posts feed |
+| `/feed` | `Feed` | All-community & bonds-filtered posts feed |
 | `/addpost` | `AddPost` | Upload a photo (via Cloudinary) and publish a post |
 | `/bonds` | `Bonds` | Browse users and send/accept/manage bond requests |
 | `/profile` and `/profile/:username` | `Profile` | User profile with bio, photo upload, bonds count & posts |

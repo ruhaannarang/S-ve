@@ -10,7 +10,7 @@ const Feed = () => {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [feedTab, setFeedTab] = useState("bonds");
+  const [feedTab, setFeedTab] = useState("all");
   const navigate = useNavigate();
   const { user, loading: authLoading } = useAuth();
 
@@ -81,20 +81,20 @@ const Feed = () => {
               <button
                 type="button"
                 role="tab"
-                aria-selected={feedTab === "bonds"}
-                className={`bonds-tab${feedTab === "bonds" ? " active" : ""}`}
-                onClick={() => setFeedTab("bonds")}
-              >
-                Bonds
-              </button>
-              <button
-                type="button"
-                role="tab"
                 aria-selected={feedTab === "all"}
                 className={`bonds-tab${feedTab === "all" ? " active" : ""}`}
                 onClick={() => setFeedTab("all")}
               >
                 All community
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={feedTab === "bonds"}
+                className={`bonds-tab${feedTab === "bonds" ? " active" : ""}`}
+                onClick={() => setFeedTab("bonds")}
+              >
+                Bonds
               </button>
             </div>
           )}
